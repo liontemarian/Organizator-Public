@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
 
 import '../agenda.dart';
@@ -390,6 +391,26 @@ class _ImportPageState extends State<ImportPage> {
               children: [SelectableText(_text)],
             ),
         ],
+        if (_lastLines.isNotEmpty && !_busy)
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(tr('Ce a citit telefonul din poză (pentru depanare)', 'What the phone read (for debugging)'),
+                style: const TextStyle(fontSize: 13)),
+            children: [
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  icon: const Icon(Icons.copy, size: 18),
+                  label: Text(tr('Copiază', 'Copy')),
+                  onPressed: () {
+                    Clipboard.setData(ClipboardData(text: _debugText()));
+                    _snack(tr('Copiat.', 'Copied.'));
+                  },
+                ),
+              ),
+              SelectableText(_debugText(), style: const TextStyle(fontSize: 11, fontFamily: 'monospace')),
+            ],
+          ),
         if (_items.isNotEmpty) ...[
           const SizedBox(height: 16),
           Row(children: [
@@ -435,6 +456,11 @@ class _ImportPageState extends State<ImportPage> {
       ]),
     );
   }
+
+  /// Rândurile recunoscute, cu poziția lor (x, y, lățime, înălțime), ca să poată fi trimise la depanare.
+  String _debugText() => _lastLines
+      .map((l) => '${l.cx.round()},${l.cy.round()},${(l.right - l.left).round()},${l.height.round()}\t${l.text}')
+      .join('\n');
 
   Widget _spinner() => const SizedBox(
       width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2));
