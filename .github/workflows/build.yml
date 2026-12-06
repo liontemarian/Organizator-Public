@@ -29,6 +29,7 @@ jobs:
           flutter create --org com.liontemarian --project-name organizator --platforms android .
           rm -f test/widget_test.dart
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp android_overrides/proguard-rules.pro android/app/proguard-rules.pro
           KT=android/app/src/main/kotlin/com/liontemarian/organizator
           mkdir -p "$KT"
           cp android_overrides/kotlin/*.kt "$KT"/

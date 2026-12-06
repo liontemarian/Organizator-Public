@@ -29,7 +29,16 @@ elif groovy.exists():
 else:
     sys.exit("Nu găsesc android/app/build.gradle(.kts)")
 
+# Reguli R8 (ML Kit): fișierul e copiat din android_overrides în workflow.
 text = path.read_text()
+if "proguard-rules.pro" not in text:
+    if path.suffix == ".kts":
+        text = text.replace('release {', 'release {\n            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")', 1)
+    else:
+        text = text.replace('release {', "release {\n            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'", 1)
+    path.write_text(text)
+    if "proguard-rules.pro" not in text:
+        sys.exit(f"Nu am putut adăuga regulile R8 în {path}")
 for needle in ("23", "desugar_jdk_libs"):
     if needle not in text:
         sys.exit(f"Patch eșuat pentru {path}: lipsește {needle}")
