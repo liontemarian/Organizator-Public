@@ -83,10 +83,12 @@ jobs:
             organizator-${{ github.run_number }}.aab
 
   emulator:
-    # Pornește aplicația pe un emulator Android și face capturi de ecran.
+    # Pornește aplicația pe un emulator Android, trece prin ecrane și face capturi.
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - uses: actions/download-artifact@v4
         with:
           name: organizator-apk
@@ -103,17 +105,21 @@ jobs:
           target: google_apis
           arch: x86_64
           disable-animations: true
-          script: |
-            mkdir -p shots
-            adb install -r organizator-*.apk
-            adb shell pm grant com.liontemarian.organizator android.permission.POST_NOTIFICATIONS || true
-            adb shell am start -n com.liontemarian.organizator/.MainActivity
-            sleep 25
-            adb exec-out screencap -p > shots/01-pornire.png
-            adb logcat -d -s flutter:V AndroidRuntime:E > shots/logcat.txt || true
-            adb shell input keyevent 4 || true
-            sleep 2
-            adb exec-out screencap -p > shots/02-dupa-back.png
+          script: bash ci/emulator_shots.sh
+
+      - name: Erori din log
+        if: always()
+        run: grep -iE "exception|error|fatal" shots/logcat.txt | head -60 || true
+
+      - name: Urcă capturile pe branch-ul „capturi”
+        if: always()
+        run: |
+          cd shots
+          git init -q
+          git checkout -q -b capturi
+          git add -A
+          git -c user.name=ci -c user.email=ci@users.noreply.github.com commit -q -m "Capturi build ${{ github.run_number }}"
+          git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${{ github.repository }}" capturi
 
       - uses: actions/upload-artifact@v4
         if: always()
