@@ -340,6 +340,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 icon: const Icon(Icons.dark_mode),
                 label: Text(tr('Întunecată', 'Dark'))),
           ],
+          showSelectedIcon: false,
           selected: {AppSettings.theme.value},
           onSelectionChanged: (s) => AppSettings.setTheme(s.first),
         ),
