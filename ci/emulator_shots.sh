@@ -11,7 +11,13 @@ adb logcat -c || true
 adb shell am start -n $PKG/.MainActivity
 shot 01-onboarding 25
 
+adb shell input swipe 500 1800 500 300 300
+sleep 1
+adb shell input swipe 500 1800 500 300 300
+sleep 2
+shot 01b-onboarding-jos 1
 python3 ci/tap.py "i have read" "am citit"
+sleep 1
 python3 ci/tap.py "get started" "începe"
 shot 02-calendar 6
 python3 ci/tap.py "allow" "permite"

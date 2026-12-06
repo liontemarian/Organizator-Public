@@ -21,6 +21,9 @@ def main():
     if root is None:
         print("tap: nu am putut citi ecranul")
         return
+    nodes = list(root.iter("node"))
+    labels = [(n.get("text", "") + " " + n.get("content-desc", "")).strip() for n in nodes]
+    print(f"tap: {len(nodes)} elemente pe ecran: {[l for l in labels if l][:25]}")
     wanted = [w.lower() for w in sys.argv[1:]]
     for w in wanted:
         for n in root.iter("node"):
