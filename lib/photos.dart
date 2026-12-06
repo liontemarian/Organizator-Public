@@ -5,6 +5,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 
+import 'l10n.dart';
+
 class Photos {
   static final _picker = ImagePicker();
 
@@ -27,12 +29,12 @@ class Photos {
         child: Wrap(children: [
           ListTile(
             leading: const Icon(Icons.photo_library_outlined),
-            title: const Text('Din galerie'),
+            title: Text(tr('Din galerie', 'From gallery')),
             onTap: () => Navigator.pop(c, 'g'),
           ),
           ListTile(
             leading: const Icon(Icons.photo_camera_outlined),
-            title: const Text('Fă o poză'),
+            title: Text(tr('Fă o poză', 'Take a photo')),
             onTap: () => Navigator.pop(c, 'c'),
           ),
         ]),

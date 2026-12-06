@@ -21,7 +21,7 @@ class Db {
   static Future<Database> _get() async {
     return _db ??= await openDatabase(
       await path(),
-      version: 4,
+      version: 5,
       onUpgrade: (d, oldV, newV) async {
         if (oldV < 2) {
           await d.execute(
@@ -35,6 +35,17 @@ class Db {
         if (oldV < 4) {
           await d.execute(_eventsIndex);
           await d.execute(_chatTable);
+        }
+        if (oldV < 5) {
+          for (final sql in [
+            "ALTER TABLE notes ADD COLUMN items TEXT DEFAULT '[]'",
+            'ALTER TABLE notes ADD COLUMN event_id INTEGER',
+          ]) {
+            try {
+              await d.execute(sql);
+            } catch (_) {} // coloana există deja
+          }
+          await d.execute(_aiLogTable);
         }
       },
       onCreate: (d, v) async {
@@ -56,8 +67,51 @@ class Db {
         await d.execute(_rulesTable);
         await d.execute(_eventsIndex);
         await d.execute(_chatTable);
+        await d.execute(_aiLogTable);
       },
     );
+  }
+
+  /// Istoricul acțiunilor făcute de asistentul AI.
+  static const _aiLogTable = '''
+    CREATE TABLE IF NOT EXISTS ai_log(
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      created_ms INTEGER NOT NULL,
+      text TEXT NOT NULL
+    )''';
+
+  static Future<void> addAiLog(String text) async {
+    final d = await _get();
+    await d.insert('ai_log', {
+      'created_ms': DateTime.now().millisecondsSinceEpoch,
+      'text': text,
+    });
+    await d.execute(
+        'DELETE FROM ai_log WHERE id NOT IN (SELECT id FROM ai_log ORDER BY id DESC LIMIT 300)');
+  }
+
+  static Future<List<(DateTime, String)>> aiLog() async {
+    final rows = await (await _get()).query('ai_log', orderBy: 'id DESC');
+    return [
+      for (final r in rows)
+        (
+          DateTime.fromMillisecondsSinceEpoch(r['created_ms'] as int),
+          (r['text'] as String?) ?? ''
+        )
+    ];
+  }
+
+  static Future<void> clearAiLog() async {
+    await (await _get()).delete('ai_log');
+  }
+
+  /// Șterge TOATE datele din baza de date (evenimente, program, notițe, chat, istoric).
+  static Future<void> wipe() async {
+    final d = await _get();
+    for (final t in ['events', 'rules', 'notes', 'chat', 'ai_log']) {
+      await d.delete(t);
+    }
+    _changed();
   }
 
   static const _eventsIndex =
@@ -111,7 +165,7 @@ class Db {
   }
 
   static const _notesTable = '''
-    CREATE TABLE notes(
+    CREATE TABLE IF NOT EXISTS notes(
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
       body TEXT,
@@ -121,11 +175,13 @@ class Db {
       images TEXT,
       source TEXT DEFAULT 'manual',
       created_ms INTEGER NOT NULL,
-      updated_ms INTEGER NOT NULL
+      updated_ms INTEGER NOT NULL,
+      items TEXT DEFAULT '[]',
+      event_id INTEGER
     )''';
 
   static const _rulesTable = '''
-    CREATE TABLE rules(
+    CREATE TABLE IF NOT EXISTS rules(
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       title TEXT NOT NULL,
       category TEXT,
@@ -245,6 +301,18 @@ class Db {
     if (n.id == null) return;
     await (await _get()).delete('notes', where: 'id = ?', whereArgs: [n.id]);
     _changed();
+  }
+
+  static Future<List<Note>> notesForEvent(int eventId) async {
+    final rows = await (await _get()).query('notes',
+        where: 'event_id = ?', whereArgs: [eventId], orderBy: 'updated_ms DESC');
+    return rows.map(Note.fromMap).toList();
+  }
+
+  static Future<Event?> event(int id) async {
+    final rows =
+        await (await _get()).query('events', where: 'id = ?', whereArgs: [id]);
+    return rows.isEmpty ? null : Event.fromMap(rows.first);
   }
 
   /// Nefinalizate primele, fixate sus, cele mai recente sus.

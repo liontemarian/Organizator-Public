@@ -7,6 +7,9 @@ import 'package:intl/intl.dart';
 import '../agenda.dart';
 import '../db.dart';
 import '../gemini.dart';
+import '../l10n.dart';
+import '../ocr/schedule_parser.dart';
+import 'import_page.dart';
 import '../models.dart';
 
 /// Lista regulilor de program recurent + setarea săptămânii pare/impare.
@@ -55,7 +58,7 @@ class _RulesPageState extends State<RulesPage> {
     final text = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Importă program'),
+        title: Text(tr('Importă program (text)', 'Import schedule (text)')),
         content: SizedBox(
           width: double.maxFinite,
           child: TextField(
@@ -63,13 +66,14 @@ class _RulesPageState extends State<RulesPage> {
             maxLines: 10,
             minLines: 5,
             style: const TextStyle(fontFamily: 'monospace', fontSize: 12),
-            decoration: const InputDecoration(
-                hintText: 'Lipește aici textul cu programul', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                hintText: tr('Lipește aici textul cu programul (JSON)', 'Paste the schedule text (JSON) here'),
+                border: const OutlineInputBorder()),
           ),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Renunță')),
-          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: const Text('Continuă')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Renunță', 'Cancel'))),
+          FilledButton(onPressed: () => Navigator.pop(c, ctrl.text), child: Text(tr('Continuă', 'Continue'))),
         ],
       ),
     );
@@ -81,8 +85,8 @@ class _RulesPageState extends State<RulesPage> {
       final d = jsonDecode(text.trim());
       final Map<String, dynamic> top = d is Map<String, dynamic> ? d : {'rules': d};
       final par = (top['this_week_parity'] ?? '').toString().toLowerCase();
-      if (par.startsWith('par')) weekEven = true;
-      if (par.startsWith('impar')) weekEven = false;
+      if (par.startsWith('par') || par.startsWith('even')) weekEven = true;
+      if (par.startsWith('impar') || par.startsWith('odd')) weekEven = false;
       for (final x in (top['rules'] as List? ?? [])) {
         if (x is! Map) continue;
         final m = Map<String, dynamic>.from(x);
@@ -94,11 +98,11 @@ class _RulesPageState extends State<RulesPage> {
         if (r != null) rules.add(r);
       }
     } catch (e) {
-      _snack('Textul nu e valid: $e');
+      _snack(tr('Textul nu e valid: $e', 'The text is not valid: $e'));
       return;
     }
     if (rules.isEmpty) {
-      _snack('N-am găsit nicio regulă în text.');
+      _snack(tr('N-am găsit nicio regulă în text.', 'No rules found in the text.'));
       return;
     }
 
@@ -123,22 +127,25 @@ class _RulesPageState extends State<RulesPage> {
     final choice = await showDialog<String>(
       context: context,
       builder: (c) => AlertDialog(
-        title: Text('Import ${rules.length} reguli'),
+        title: Text(tr('Import ${rules.length} reguli', 'Import ${rules.length} rules')),
         content: SingleChildScrollView(
           child: Text([
             for (final r in rules) '• ${r.title} — ${r.daysLabel} ${r.timeLabel}, ${r.parityLabel}',
-            if (weekEven != null) '\nSăptămâna aceasta va fi setată ca ${weekEven ? 'pară' : 'impară'}.',
+            if (weekEven != null)
+              tr('\nSăptămâna aceasta va fi setată ca ${weekEven ? 'pară' : 'impară'}.',
+                  '\nThis week will be set as ${weekEven ? 'even' : 'odd'}.'),
             if (dupes.isNotEmpty)
-              '\nAm găsit ${dupes.length} evenimente de facultate puse separat (din chat) care se suprapun cu acest program.',
+              tr('\nAm găsit ${dupes.length} evenimente puse separat care se suprapun cu acest program.',
+                  '\nFound ${dupes.length} separate events that overlap this schedule.'),
           ].join('\n')),
         ),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c), child: const Text('Renunță')),
+          TextButton(onPressed: () => Navigator.pop(c), child: Text(tr('Renunță', 'Cancel'))),
           if (dupes.isNotEmpty)
-            TextButton(onPressed: () => Navigator.pop(c, 'keep'), child: const Text('Importă doar')),
+            TextButton(onPressed: () => Navigator.pop(c, 'keep'), child: Text(tr('Importă doar', 'Import only'))),
           FilledButton(
             onPressed: () => Navigator.pop(c, 'clean'),
-            child: Text(dupes.isEmpty ? 'Importă' : 'Importă și șterge dublurile'),
+            child: Text(dupes.isEmpty ? tr('Importă', 'Import') : tr('Importă și șterge dublurile', 'Import and remove duplicates')),
           ),
         ],
       ),
@@ -153,8 +160,11 @@ class _RulesPageState extends State<RulesPage> {
         await Db.delete(e);
       }
     }
-    _snack('Am adăugat ${rules.length} reguli'
-        '${choice == 'clean' && dupes.isNotEmpty ? ' și am șters ${dupes.length} dubluri' : ''}.');
+    _snack(tr('Am adăugat ${rules.length} reguli', 'Added ${rules.length} rules') +
+        (choice == 'clean' && dupes.isNotEmpty
+            ? tr(' și am șters ${dupes.length} dubluri', ' and removed ${dupes.length} duplicates')
+            : '') +
+        '.');
     await _load();
   }
 
@@ -170,9 +180,15 @@ class _RulesPageState extends State<RulesPage> {
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
-      appBar: AppBar(title: const Text('Program recurent'), actions: [
+      appBar: AppBar(title: Text(tr('Program recurent', 'Recurring schedule')), actions: [
         IconButton(
-          tooltip: 'Importă program (text)',
+          tooltip: tr('Import din poză', 'Import from photo'),
+          icon: const Icon(Icons.document_scanner_outlined),
+          onPressed: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => const ImportPage(mode: ParseMode.timetable))),
+        ),
+        IconButton(
+          tooltip: tr('Importă program (text)', 'Import schedule (text)'),
           icon: const Icon(Icons.download),
           onPressed: _import,
         ),
@@ -180,7 +196,7 @@ class _RulesPageState extends State<RulesPage> {
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _open(null),
         icon: const Icon(Icons.add),
-        label: const Text('Regulă nouă'),
+        label: Text(tr('Regulă nouă', 'New rule')),
       ),
       body: ListView(
         padding: const EdgeInsets.fromLTRB(16, 8, 16, 96),
@@ -191,13 +207,13 @@ class _RulesPageState extends State<RulesPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('Săptămâna aceasta este:',
+                  Text(tr('Săptămâna aceasta este:', 'This week is:'),
                       style: Theme.of(context).textTheme.titleSmall),
                   const SizedBox(height: 8),
                   SegmentedButton<bool>(
-                    segments: const [
-                      ButtonSegment(value: true, label: Text('Pară')),
-                      ButtonSegment(value: false, label: Text('Impară')),
+                    segments: [
+                      ButtonSegment(value: true, label: Text(tr('Pară', 'Even'))),
+                      ButtonSegment(value: false, label: Text(tr('Impară', 'Odd'))),
                     ],
                     selected: {if (_thisWeekEven != null) _thisWeekEven!},
                     emptySelectionAllowed: true,
@@ -210,8 +226,9 @@ class _RulesPageState extends State<RulesPage> {
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Săptămânile următoare alternează automat. Setează o singură dată, '
-                    'după cum numărați la job / facultate.',
+                    tr('Săptămânile următoare alternează automat. Setează o singură dată, '
+                        'după cum numărați la job / facultate.',
+                        'Following weeks alternate automatically. Set it once, the way your job / school counts.'),
                     style: TextStyle(fontSize: 12, color: cs.outline),
                   ),
                 ],
@@ -223,10 +240,17 @@ class _RulesPageState extends State<RulesPage> {
             Padding(
               padding: const EdgeInsets.all(24),
               child: Text(
-                'Adaugă programul fix, de exemplu:\n'
-                '• Job — L–V 10:00–16:00 — în fiecare săptămână\n'
-                '• Facultate — L–V 16:00–20:00\n'
-                '• Job weekend — S–D 10:00–22:00 — doar săptămânile pare',
+                tr(
+                    'Adaugă programul fix, de exemplu:\n'
+                        '• Job — L–V 10:00–16:00 — în fiecare săptămână\n'
+                        '• Facultate — L–V 16:00–20:00\n'
+                        '• Job weekend — S–D 10:00–22:00 — doar săptămânile pare\n\n'
+                        'Sau importă orarul dintr-o poză (butonul de sus).',
+                    'Add your fixed schedule, for example:\n'
+                        '• Work — Mon–Fri 10:00–16:00 — every week\n'
+                        '• School — Mon–Fri 16:00–20:00\n'
+                        '• Weekend job — Sat–Sun 10:00–22:00 — even weeks only\n\n'
+                        'Or import your timetable from a photo (button at the top).'),
                 style: TextStyle(color: cs.outline),
               ),
             ),
@@ -243,8 +267,8 @@ class _RulesPageState extends State<RulesPage> {
                         decoration: r.active ? null : TextDecoration.lineThrough)),
                 subtitle: Text(
                     '${r.daysLabel} · ${r.timeLabel} · ${r.parityLabel}'
-                    '${r.skip.isNotEmpty ? ' · ${r.skip.length} zile sărite' : ''}'
-                    '${r.until != null ? ' · până pe ${DateFormat('d MMM', 'ro').format(r.until!)}' : ''}'),
+                    '${r.skip.isNotEmpty ? ' · ${r.skip.length} ${tr('zile sărite', 'skipped days')}' : ''}'
+                    '${r.until != null ? ' · ${tr('până pe', 'until')} ${DateFormat('d MMM', L.loc).format(r.until!)}' : ''}'),
                 trailing: Switch(
                   value: r.active,
                   onChanged: (v) async {
@@ -313,8 +337,8 @@ class _RuleEditPageState extends State<RuleEditPage> {
 
   Future<void> _save() async {
     if (_title.text.trim().isEmpty || _days == 0) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Pune un titlu și alege cel puțin o zi.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('Pune un titlu și alege cel puțin o zi.', 'Add a title and pick at least one day.'))));
       return;
     }
     final r = widget.rule ?? Rule(title: '');
@@ -338,11 +362,11 @@ class _RuleEditPageState extends State<RuleEditPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Ștergi regula?'),
-        content: const Text('Dispar toate aparițiile ei din calendar.'),
+        title: Text(tr('Ștergi regula?', 'Delete the rule?')),
+        content: Text(tr('Dispar toate aparițiile ei din calendar.', 'All its occurrences disappear from the calendar.')),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Nu')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Șterge')),
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Nu', 'No'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Șterge', 'Delete'))),
         ],
       ),
     );
@@ -355,10 +379,10 @@ class _RuleEditPageState extends State<RuleEditPage> {
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final df = DateFormat('d MMM yyyy', 'ro');
+    final df = DateFormat('d MMM yyyy', L.loc);
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.rule == null ? 'Regulă nouă' : 'Editează regula'),
+        title: Text(widget.rule == null ? tr('Regulă nouă', 'New rule') : tr('Editează regula', 'Edit rule')),
         actions: [
           if (widget.rule != null)
             IconButton(icon: const Icon(Icons.delete_outline), onPressed: _delete),
@@ -371,11 +395,12 @@ class _RuleEditPageState extends State<RuleEditPage> {
           TextField(
             controller: _title,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-                labelText: 'Titlu (ex. Job, Facultate)', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: tr('Titlu (ex. Job, Facultate)', 'Title (e.g. Work, School)'),
+                border: const OutlineInputBorder()),
           ),
           const SizedBox(height: 16),
-          Text('Zile', style: Theme.of(context).textTheme.titleSmall),
+          Text(tr('Zile', 'Days'), style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 6),
           Wrap(spacing: 6, children: [
             for (var i = 0; i < 7; i++)
@@ -387,18 +412,18 @@ class _RuleEditPageState extends State<RuleEditPage> {
               ),
           ]),
           Wrap(spacing: 6, children: [
-            ActionChip(label: const Text('L–V'), onPressed: () => setState(() => _days = 0x1F)),
-            ActionChip(label: const Text('S–D'), onPressed: () => setState(() => _days = 0x60)),
-            ActionChip(label: const Text('Zilnic'), onPressed: () => setState(() => _days = 0x7F)),
+            ActionChip(label: Text(tr('L–V', 'Mon–Fri')), onPressed: () => setState(() => _days = 0x1F)),
+            ActionChip(label: Text(tr('S–D', 'Sat–Sun')), onPressed: () => setState(() => _days = 0x60)),
+            ActionChip(label: Text(tr('Zilnic', 'Daily')), onPressed: () => setState(() => _days = 0x7F)),
           ]),
           const SizedBox(height: 16),
-          Text('Săptămâni', style: Theme.of(context).textTheme.titleSmall),
+          Text(tr('Săptămâni', 'Weeks'), style: Theme.of(context).textTheme.titleSmall),
           const SizedBox(height: 6),
           SegmentedButton<int>(
-            segments: const [
-              ButtonSegment(value: 0, label: Text('Toate')),
-              ButtonSegment(value: 1, label: Text('Pare')),
-              ButtonSegment(value: 2, label: Text('Impare')),
+            segments: [
+              ButtonSegment(value: 0, label: Text(tr('Toate', 'All'))),
+              ButtonSegment(value: 1, label: Text(tr('Pare', 'Even'))),
+              ButtonSegment(value: 2, label: Text(tr('Impare', 'Odd'))),
             ],
             selected: {_parity},
             onSelectionChanged: (s) => setState(() => _parity = s.first),
@@ -408,7 +433,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
             Expanded(
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.schedule),
-                label: Text('De la ${Rule.fmtMin(_start)}'),
+                label: Text('${tr('De la', 'From')} ${Rule.fmtMin(_start)}'),
                 onPressed: () async {
                   final m = await _pickTime(_start);
                   if (m != null) setState(() => _start = m);
@@ -419,7 +444,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
             Expanded(
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.schedule_outlined),
-                label: Text('Până la ${Rule.fmtMin(_end)}'),
+                label: Text('${tr('Până la', 'To')} ${Rule.fmtMin(_end)}'),
                 onPressed: () async {
                   final m = await _pickTime(_end);
                   if (m != null) setState(() => _end = m);
@@ -430,8 +455,8 @@ class _RuleEditPageState extends State<RuleEditPage> {
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             value: _cat,
-            decoration: const InputDecoration(
-                labelText: 'Categorie', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: tr('Categorie', 'Category'), border: const OutlineInputBorder()),
             items: categories.entries
                 .map((c) => DropdownMenuItem(value: c.key, child: Text(c.value)))
                 .toList(),
@@ -439,22 +464,22 @@ class _RuleEditPageState extends State<RuleEditPage> {
           ),
           SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            title: const Text('Prioritar (notificare)'),
+            title: Text(tr('Prioritar (notificare)', 'Priority (notification)')),
             value: _prio,
             onChanged: (v) => setState(() => _prio = v),
           ),
           if (_prio)
             DropdownButtonFormField<int>(
               value: _rem,
-              decoration: const InputDecoration(
-                  labelText: 'Reminder', border: OutlineInputBorder()),
+              decoration: InputDecoration(
+                  labelText: tr('Reminder', 'Reminder'), border: const OutlineInputBorder()),
               items: reminderOptions.entries
                   .map((r) => DropdownMenuItem(value: r.key, child: Text(r.value)))
                   .toList(),
               onChanged: (v) => setState(() => _rem = v ?? 30),
             ),
           const SizedBox(height: 16),
-          Text('Perioadă (opțional)', style: Theme.of(context).textTheme.titleSmall),
+          Text(tr('Perioadă (opțional)', 'Period (optional)'), style: Theme.of(context).textTheme.titleSmall),
           Row(children: [
             Expanded(
               child: TextButton(
@@ -466,7 +491,7 @@ class _RuleEditPageState extends State<RuleEditPage> {
                       lastDate: DateTime(2035));
                   setState(() => _from = d);
                 },
-                child: Text(_from == null ? 'De la: oricând' : 'De la ${df.format(_from!)}'),
+                child: Text(_from == null ? tr('De la: oricând', 'From: any time') : '${tr('De la', 'From')} ${df.format(_from!)}'),
               ),
             ),
             Expanded(
@@ -479,17 +504,17 @@ class _RuleEditPageState extends State<RuleEditPage> {
                       lastDate: DateTime(2035));
                   setState(() => _until = d);
                 },
-                child: Text(_until == null ? 'Până: oricând' : 'Până ${df.format(_until!)}'),
+                child: Text(_until == null ? tr('Până: oricând', 'Until: any time') : '${tr('Până', 'Until')} ${df.format(_until!)}'),
               ),
             ),
           ]),
           const SizedBox(height: 8),
           Row(children: [
-            Text('Zile sărite', style: Theme.of(context).textTheme.titleSmall),
+            Text(tr('Zile sărite', 'Skipped days'), style: Theme.of(context).textTheme.titleSmall),
             const Spacer(),
             TextButton.icon(
               icon: const Icon(Icons.event_busy),
-              label: const Text('Adaugă perioadă'),
+              label: Text(tr('Adaugă perioadă', 'Add period')),
               onPressed: () async {
                 final range = await showDateRangePicker(
                     context: context,
@@ -508,17 +533,17 @@ class _RuleEditPageState extends State<RuleEditPage> {
               },
             ),
           ]),
-          Text('Ex. concediu, deplasarea la MEDICA, zile libere.',
+          Text(tr('Ex. concediu, deplasare, zile libere.', 'E.g. holiday, trip, days off.'),
               style: TextStyle(fontSize: 12, color: cs.outline)),
           Wrap(spacing: 6, children: [
             for (final k in _skip)
               InputChip(
-                label: Text(DateFormat('d MMM', 'ro').format(DateTime.parse(k))),
+                label: Text(DateFormat('d MMM', L.loc).format(DateTime.parse(k))),
                 onDeleted: () => setState(() => _skip.remove(k)),
               ),
           ]),
           const SizedBox(height: 24),
-          FilledButton(onPressed: _save, child: const Text('Salvează')),
+          FilledButton(onPressed: _save, child: Text(tr('Salvează', 'Save'))),
         ],
       ),
     );

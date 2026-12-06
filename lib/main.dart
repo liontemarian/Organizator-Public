@@ -1,29 +1,31 @@
 import 'package:flutter/material.dart';
-import 'package:intl/date_symbol_data_local.dart';
-import 'package:shared_preferences/shared_preferences.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'ai_summary.dart';
+import 'app_settings.dart';
 import 'background.dart';
 import 'cal_sync.dart';
-import 'hooks.dart';
 import 'db.dart';
-import 'email_sync.dart';
+import 'hooks.dart';
+import 'l10n.dart';
 import 'notifications.dart';
 import 'pages/calendar_page.dart';
 import 'pages/chat_page.dart';
 import 'pages/notes_page.dart';
+import 'pages/onboarding_page.dart';
 import 'pages/settings_page.dart';
+import 'pages/stats_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initializeDateFormatting('ro');
+  await L.load();
+  await AppSettings.load();
   await Notif.init(askPermission: false);
   runApp(const App());
   // Ce nu e necesar pentru primul ecran se face după ce aplicația a apărut.
   WidgetsBinding.instance.addPostFrameCallback((_) async {
-    await Notif.init(); // cere permisiunea de notificări (o singură dată)
     try {
       await Background.init();
-      await Background.apply(await EmailConfig.load());
     } catch (e) {
       debugPrint('Background indisponibil: $e');
     }
@@ -36,15 +38,25 @@ class App extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     const seed = Color(0xFF3B5BDB);
-    return MaterialApp(
-      title: 'Organizator',
-      debugShowCheckedModeBanner: false,
-      theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),
-      darkTheme: ThemeData(
-          colorSchemeSeed: seed,
-          brightness: Brightness.dark,
-          useMaterial3: true),
-      home: const Home(),
+    return AnimatedBuilder(
+      animation: Listenable.merge([L.changed, AppSettings.theme, AppSettings.accepted]),
+      builder: (context, _) => MaterialApp(
+        key: ValueKey(L.loc),
+        title: 'Organizator',
+        debugShowCheckedModeBanner: false,
+        locale: Locale(L.loc),
+        supportedLocales: const [Locale('ro'), Locale('en')],
+        localizationsDelegates: const [
+          GlobalMaterialLocalizations.delegate,
+          GlobalWidgetsLocalizations.delegate,
+          GlobalCupertinoLocalizations.delegate,
+        ],
+        themeMode: AppSettings.theme.value,
+        theme: ThemeData(colorSchemeSeed: seed, useMaterial3: true),
+        darkTheme: ThemeData(
+            colorSchemeSeed: seed, brightness: Brightness.dark, useMaterial3: true),
+        home: AppSettings.accepted.value ? const Home() : const OnboardingPage(),
+      ),
     );
   }
 }
@@ -62,8 +74,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    Notif.init(); // cere permisiunea de notificări (o singură dată)
     _refresh();
-    _autoSync();
   }
 
   @override
@@ -75,9 +87,8 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
     if (s == AppLifecycleState.resumed) {
-      Db.changed.value++; // poate s-au adăugat evenimente din fundal
+      Db.changed.value++;
       _refresh();
-      _autoSync();
     }
   }
 
@@ -87,48 +98,47 @@ class _HomeState extends State<Home> with WidgetsBindingObserver {
     try {
       await CalSync.syncAll();
     } catch (_) {}
-  }
-
-  /// La deschidere: verifică emailul dacă ultima verificare e mai veche de 15 min.
-  Future<void> _autoSync() async {
-    final cfg = await EmailConfig.load();
-    if (!cfg.enabled || !cfg.complete) return;
-    final p = await SharedPreferences.getInstance();
-    final last = DateTime.tryParse(
-        (p.getString('email_last_status') ?? '').split('|').first);
-    if (last != null && DateTime.now().difference(last).inMinutes < 15) return;
-    final r = await EmailSync.run();
-    if (!mounted || r.added.isEmpty) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('✉️ ${r.added.length} evenimente noi adăugate din email')));
+    try {
+      if (await AiSummary.generateIfNeeded() != null) await Hooks.refresh();
+    } catch (_) {}
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
         body: IndexedStack(
           index: _i,
-          children: const [CalendarPage(), NotesPage(), ChatPage(), SettingsPage()],
+          children: const [
+            CalendarPage(),
+            NotesPage(),
+            ChatPage(),
+            StatsPage(),
+            SettingsPage(),
+          ],
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: _i,
           onDestinationSelected: (i) => setState(() => _i = i),
-          destinations: const [
+          destinations: [
             NavigationDestination(
-                icon: Icon(Icons.calendar_month_outlined),
-                selectedIcon: Icon(Icons.calendar_month),
-                label: 'Calendar'),
+                icon: const Icon(Icons.calendar_month_outlined),
+                selectedIcon: const Icon(Icons.calendar_month),
+                label: tr('Calendar', 'Calendar')),
             NavigationDestination(
-                icon: Icon(Icons.sticky_note_2_outlined),
-                selectedIcon: Icon(Icons.sticky_note_2),
-                label: 'Notițe'),
+                icon: const Icon(Icons.sticky_note_2_outlined),
+                selectedIcon: const Icon(Icons.sticky_note_2),
+                label: tr('Notițe', 'Notes')),
             NavigationDestination(
-                icon: Icon(Icons.auto_awesome_outlined),
-                selectedIcon: Icon(Icons.auto_awesome),
-                label: 'Asistent'),
+                icon: const Icon(Icons.auto_awesome_outlined),
+                selectedIcon: const Icon(Icons.auto_awesome),
+                label: tr('Asistent', 'Assistant')),
             NavigationDestination(
-                icon: Icon(Icons.settings_outlined),
-                selectedIcon: Icon(Icons.settings),
-                label: 'Setări'),
+                icon: const Icon(Icons.insights_outlined),
+                selectedIcon: const Icon(Icons.insights),
+                label: tr('Profil', 'Profile')),
+            NavigationDestination(
+                icon: const Icon(Icons.settings_outlined),
+                selectedIcon: const Icon(Icons.settings),
+                label: tr('Setări', 'Settings')),
           ],
         ),
       );

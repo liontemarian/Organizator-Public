@@ -2,6 +2,7 @@ import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:timezone/data/latest_all.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
+import 'l10n.dart';
 import 'models.dart';
 
 class Notif {
@@ -17,7 +18,7 @@ class Notif {
     if (!_ready) {
       tzdata.initializeTimeZones();
       // Programările folosesc momente absolute, deci zona contează doar formal.
-      tz.setLocalLocation(tz.getLocation('Europe/Bucharest'));
+      tz.setLocalLocation(tz.UTC); // momente absolute → zona nu contează
       await _p.initialize(const InitializationSettings(
         android: AndroidInitializationSettings('@mipmap/ic_launcher'),
       ));
@@ -33,24 +34,16 @@ class Notif {
     await _android?.requestExactAlarmsPermission();
   }
 
-  static const _details = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'prioritare',
-      'Evenimente prioritare',
-      channelDescription: 'Remindere pentru evenimentele cu prioritate',
-      importance: Importance.max,
-      priority: Priority.high,
-    ),
-  );
-
-  static const _emailDetails = NotificationDetails(
-    android: AndroidNotificationDetails(
-      'email',
-      'Evenimente din email',
-      channelDescription: 'Când asistentul adaugă evenimente găsite în email',
-      importance: Importance.defaultImportance,
-    ),
-  );
+  static NotificationDetails get _details => NotificationDetails(
+        android: AndroidNotificationDetails(
+          'prioritare',
+          tr('Evenimente prioritare', 'Priority events'),
+          channelDescription:
+              tr('Remindere pentru evenimentele cu prioritate', 'Reminders for priority events'),
+          importance: Importance.max,
+          priority: Priority.high,
+        ),
+      );
 
   /// Fiecare eveniment folosește două ID-uri: id*2 (reminder) și id*2+1 (la start).
   static Future<void> schedule(Event e) async {
@@ -64,12 +57,12 @@ class Notif {
         : AndroidScheduleMode.inexactAllowWhileIdle;
 
     final jobs = <int, (DateTime, String)>{
-      e.id! * 2 + 1: (e.start, 'Începe acum (${e.timeLabel})'),
+      e.id! * 2 + 1: (e.start, tr('Începe acum (${e.timeLabel})', 'Starting now (${e.timeLabel})')),
     };
     if (e.reminderMinutes > 0) {
       jobs[e.id! * 2] = (
         e.start.subtract(Duration(minutes: e.reminderMinutes)),
-        '${reminderOptions[e.reminderMinutes] ?? '${e.reminderMinutes} min înainte'} · ${dayLabel(e.start)}, ${e.timeLabel}',
+        '${reminderOptions[e.reminderMinutes] ?? tr('${e.reminderMinutes} min înainte', '${e.reminderMinutes} min before')} · ${dayLabel(e.start)}, ${e.timeLabel}',
       );
     }
 
@@ -94,21 +87,6 @@ class Notif {
     await _p.cancel(id * 2 + 1);
   }
 
-  /// Rezumat după o verificare de email (ID fix, se suprascrie).
-  static Future<void> emailSummary(List<Event> added) async {
-    if (added.isEmpty) return;
-    final lines = added
-        .take(5)
-        .map((e) => '${dayLabel(e.start)} ${hm(e.start)} · ${e.title}')
-        .join('\n');
-    await _p.show(
-      1999999999,
-      '✉️ ${added.length} ${added.length == 1 ? 'eveniment nou' : 'evenimente noi'} din email',
-      lines,
-      _emailDetails,
-    );
-  }
-
   /// Programează o notificare la un moment fix (folosit de rezumat și reguli).
   static Future<void> at(int id, String title, String body, DateTime when,
       {bool summary = false}) async {
@@ -125,8 +103,8 @@ class Notif {
           ? NotificationDetails(
               android: AndroidNotificationDetails(
                 'rezumat',
-                'Rezumatul zilei',
-                channelDescription: 'Programul zilei, dimineața',
+                tr('Rezumatul zilei', 'Daily summary'),
+                channelDescription: tr('Programul zilei, dimineața', "The day's schedule, in the morning"),
                 styleInformation: BigTextStyleInformation(body),
               ),
             )

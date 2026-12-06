@@ -7,6 +7,8 @@ import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'ai.dart';
+import 'l10n.dart';
 import 'models.dart';
 import 'net.dart';
 
@@ -14,14 +16,6 @@ class ProposedEvent {
   final Event event;
   final bool attachPhoto;
   ProposedEvent(this.event, this.attachPhoto);
-}
-
-class EmailSnippet {
-  final String from;
-  final String subject;
-  final DateTime? date;
-  final String body;
-  EmailSnippet(this.from, this.subject, this.date, this.body);
 }
 
 class GeminiResult {
@@ -157,12 +151,17 @@ class Gemini {
         }
       }
       if (quota) {
-        throw Exception('Ai atins limita gratuită de cereri Gemini. Limita pe minut '
-            'trece în ~1 minut; cea zilnică se resetează dimineața (ora Pacificului, '
-            '~10:00 la noi). (${busy.message}; încercat și: ${tried.join(', ')})');
+        throw Exception(tr(
+            'Ai atins limita gratuită de cereri Gemini. Limita pe minut trece în ~1 minut; '
+            'cea zilnică se resetează o dată pe zi. (${busy.message})',
+            'You reached the free Gemini request limit. The per-minute limit resets in ~1 minute; '
+            'the daily one resets once a day. (${busy.message})'));
       }
-      throw Exception('Gemini e foarte aglomerat acum, încearcă peste câteva minute. '
-          '(${busy.message}; am încercat și: ${tried.join(', ')})');
+      throw Exception(tr(
+          'Gemini e foarte aglomerat acum, încearcă peste câteva minute. (${busy.message}; '
+          'am încercat și: ${tried.join(', ')})',
+          'Gemini is very busy right now, try again in a few minutes. (${busy.message}; '
+          'also tried: ${tried.join(', ')})'));
     }
   }
 
@@ -345,8 +344,9 @@ class Gemini {
         Net.reset();
         if (hasImage) {
           // La poze nu trecem pe modele mai slabe; doar raportăm.
-          throw Exception('Gemini n-a mai trimis nimic timp de 2 minute. Încearcă din nou '
-              '(sau trimite poza mai decupată).');
+          throw Exception(tr(
+              'Gemini n-a mai trimis nimic timp de 2 minute. Încearcă din nou (sau trimite poza mai decupată).',
+              'Gemini sent nothing for 2 minutes. Try again (or send a tighter crop).'));
         }
         throw _Busy('fără răspuns de la Gemini');
       } on Exception catch (e) {
@@ -362,13 +362,15 @@ class Gemini {
         if (!transient || attempt >= 3) {
           final t = e.toString();
           if (t.contains('NAME_NOT_RESOLVED') || t.contains('host lookup')) {
-            throw Exception('Nu ajung la serverul Google nici prin DNS-ul telefonului, nici prin '
-                'DNS-ul de rezervă. Verifică dacă ai internet sau un VPN / blocker de reclame activ.');
+            throw Exception(tr(
+                'Nu ajung la serverul Google. Verifică dacă ai internet sau un VPN / blocker de reclame activ.',
+                'Cannot reach the Google server. Check your internet or any VPN / ad blocker.'));
           }
           if (t.contains('INTERNET_DISCONNECTED') || t.contains('Network is unreachable')) {
-            throw Exception('Nu ai conexiune la internet.');
+            throw Exception(tr('Nu ai conexiune la internet.', 'No internet connection.'));
           }
-          throw Exception('Problemă de conexiune, încearcă din nou. ($e)');
+          throw Exception(tr('Problemă de conexiune, încearcă din nou. ($e)',
+              'Connection problem, try again. ($e)'));
         }
         await Future.delayed(Duration(seconds: 2 * attempt));
       }
@@ -405,7 +407,7 @@ class Gemini {
 
   static String _text(Map<String, dynamic> j) {
     final c = (j['candidates'] as List?) ?? [];
-    if (c.isEmpty) throw Exception('Răspuns gol de la Gemini');
+    if (c.isEmpty) throw Exception(tr('Răspuns gol de la Gemini', 'Empty reply from Gemini'));
     final parts = (c.first['content']?['parts'] as List?) ?? [];
     return parts.map((x) => (x['text'] ?? '').toString()).join();
   }
@@ -425,144 +427,23 @@ class Gemini {
     return lastModel;
   }
 
-  static String _system(List<Event> upcoming, List<Note> openNotes,
-      List<Rule> rules, bool thisWeekEven) {
-    final rulesList = rules.isEmpty
-        ? '(nicio regulă)'
-        : rules
-            .map((r) =>
-                '- R${r.id}: ${r.title} · ${r.daysLabel} ${r.timeLabel} · ${r.parityLabel}'
-                '${r.until != null ? ' · până pe ${DateFormat('yyyy-MM-dd').format(r.until!)}' : ''}'
-                '${r.active ? '' : ' [oprită]'}')
-            .join('\n');
-    final notesList = openNotes.isEmpty
-        ? '(nicio notiță)'
-        : openNotes.take(30).map((n) => '- ${n.title}${n.pinned ? ' [fixată]' : ''}').join('\n');
-    final now = DateTime.now();
-    final f = DateFormat('yyyy-MM-dd EEE', 'ro');
-    final list = upcoming.isEmpty
-        ? '(niciun eveniment)'
-        : upcoming
-            .map((e) =>
-                '- ${e.id != null ? '#${e.id} ' : ''}${f.format(e.start)} ${e.timeLabel} · ${e.title} [${e.category}]${e.priority ? ' [PRIORITAR]' : ''}${e.fromEmail ? ' [din email]' : ''}${e.recurring ? ' [recurent R${e.ruleId}]' : ''}')
-            .join('\n');
-    return '''
-Ești asistentul de organizare al utilizatorului, într-o aplicație de calendar. Vorbești în română, scurt și la obiect.
-Utilizatorul are un job și face un masterat, deci programul e încărcat.
-
-Data și ora curentă: ${DateFormat('EEEE, yyyy-MM-dd HH:mm', 'ro').format(now)} (ora locală).
-
-Săptămâna curentă este ${thisWeekEven ? 'PARĂ' : 'IMPARĂ'} (după setarea utilizatorului).
-
-Program recurent existent (reguli):
-$rulesList
-
-Evenimente existente (#id = evenimente individuale, 30 de zile; aparițiile recurente doar pe 3 zile — pentru restul folosește regulile de mai sus și paritatea):
-$list
-
-Notițe deschise (lucruri fără dată):
-$notesList
-
-Răspunde STRICT cu un obiect JSON, fără alt text:
-{
-  "reply": "mesaj scurt pentru utilizator",
-  "events": [
-    {
-      "title": "titlu scurt",
-      "date": "YYYY-MM-DD",
-      "start": "HH:MM",
-      "end": "HH:MM" sau null,
-      "category": "job" | "master" | "personal" | "altele",
-      "priority": true | false,
-      "reminder_minutes": 0 | 5 | 15 | 30 | 60 | 120 | 1440,
-      "notes": "detalii utile (sală, adresă, ce trebuie adus etc.)",
-      "attach_photo": true | false
-    }
-  ],
-  "notes": [
-    {
-      "title": "titlu scurt",
-      "body": "detalii (opțional)",
-      "category": "job" | "master" | "personal" | "altele",
-      "pinned": true | false,
-      "attach_photo": true | false
-    }
-  ],
-  "rules": [
-    {
-      "title": "ex. SDR curs (Zagan I.) · D Amf. RR",
-      "days": [1, 3],
-      "parity": "toate" | "pare" | "impare",
-      "start": "HH:MM",
-      "end": "HH:MM",
-      "category": "job" | "master" | "personal" | "altele",
-      "priority": true | false,
-      "reminder_minutes": 0 | 15 | 30 | 60,
-      "from": "YYYY-MM-DD" sau null,
-      "until": "YYYY-MM-DD" sau null,
-      "skip": ["YYYY-MM-DD"]
-    }
-  ],
-  "this_week_parity": "para" | "impara" | null,
-  "delete_events": [id],
-  "delete_rules": [id],
-  "update_events": [
-    {"id": id, "title": "...", "date": "YYYY-MM-DD", "start": "HH:MM", "end": "HH:MM",
-     "priority": true|false, "reminder_minutes": 30, "notes": "..."}
-  ],
-  "skip_rule_dates": [{"rule": id, "dates": ["YYYY-MM-DD"]}]
-}
-
-Reguli:
-- Interpretează datele relative (azi, mâine, joi, săptămâna viitoare) față de data curentă.
-- Dacă primești poze (orar, afiș, bilet, programare, captură de ecran, notiță), citește-le atent și extrage evenimentele.
-- Tot ce se repetă săptămânal (orar de facultate, ture la job, „luni-vineri 10-16”) merge în "rules", NU în "events". O regulă pe fiecare activitate (materie + tip + oră). "days": 1=luni … 7=duminică.
-- La orare: marcajul IMPAR/PAR → "parity": "impare"/"pare"; fără marcaj → "toate". Pune în titlu materia, tipul (curs/lab/sem/pr), profesorul și sala.
-- Marcaje de tip „S 1–7” (doar săptămânile 1–7 ale semestrului): dacă știi săptămâna curentă a semestrului (ex. din poză), calculează "from"/"until"; altfel întreabă.
-- "until": data cerută de utilizator (ex. „până la final de an” = 31 decembrie al anului curent). "from": null = de acum.
-- Dacă în perioada unei reguli există o deplasare/concediu de mai multe zile în listă (ex. „Germania”), pune acele zile în "skip".
-- Dacă utilizatorul spune că săptămâna curentă e pară/impară, pune "this_week_parity".
-- Nu crea reguli care există deja (vezi lista de reguli).
-- „Fără notificări” → "priority": false.
-- "update_events": când utilizatorul vrea să MODIFICE un eveniment existent (mută ora/ziua, redenumește, îl face prioritar, adaugă detalii). Pune doar câmpurile care se schimbă și #id-ul din listă. Nu-l șterge și nu-l crea din nou.
-- "skip_rule_dates": când o apariție din programul recurent nu are loc într-o zi (ex. „nu am curs de SDR pe 1 decembrie”, „luni sunt liber de la job”). Folosește R-id-ul regulii.
-- "delete_events" / "delete_rules": doar când utilizatorul cere explicit să ștergi ceva (ex. „șterge orarul pus ca evenimente separate”, „șterge examenul de joi”). Folosește doar #id-uri / R-id-uri din listă.
-- "priority": true când utilizatorul spune important/prioritar/urgent/să nu uit, sau pentru examene, termene limită, interviuri, prezentări, zboruri, trenuri.
-- "attach_photo": true când poza conține informații pe care utilizatorul va vrea să le vadă la eveniment (bilet, afiș, orar, document, hartă).
-- "category": "job" pentru serviciu, "master" pentru facultate/cursuri/cercetare/concursuri, "personal" pentru viața personală.
-- Nu adăuga evenimente care există deja în listă.
-- Dacă utilizatorul doar întreabă ceva (ex. „ce am mâine?”), răspunde din listă și pune "events": [].
-- Lucrurile FĂRĂ dată/oră (idei, de cumpărat, de citit, de făcut „cândva”, „notează…”, „ține minte…”) merg în "notes", nu în "events". Nu cere oră pentru ele.
-- "pinned": true doar dacă utilizatorul spune că e important / să nu uite.
-- Dacă utilizatorul vrea clar un eveniment în calendar dar lipsește ziua, cere clarificări și pune "events": [].
-- Dacă un eveniment nou se suprapune cu programul recurent sau cu alt eveniment, spune asta în "reply".
-- Când utilizatorul întreabă ce are de făcut, poți menționa și notițele deschise relevante.
-- În "reply", confirmă pe scurt ce ai adăugat.
-''';
-  }
-
-  static Future<GeminiResult> ask({
-    required String apiKey,
-    required String model,
-    required List<HistoryTurn> history,
-    required String text,
-    required List<String> images,
-    required List<Event> upcoming,
-    List<Note> openNotes = const [],
-    List<Rule> rules = const [],
-    bool thisWeekEven = true,
-  }) async {
+  /// Cerere generică (folosită prin Ai.complete): sistem + istoric + text + poze.
+  static Future<String> complete(String key, String model,
+      {required String system,
+      List<AiTurn> history = const [],
+      required String text,
+      List<String> images = const [],
+      bool json = true}) async {
     final contents = <Map<String, dynamic>>[];
     for (final h in history) {
       if (contents.isEmpty && !h.user) continue; // trebuie să înceapă cu user
       contents.add({
         'role': h.user ? 'user' : 'model',
         'parts': [
-          {'text': h.text.isEmpty ? '(poză)' : h.text}
+          {'text': h.text.isEmpty ? '…' : h.text}
         ],
       });
     }
-
     final parts = <Map<String, dynamic>>[];
     for (final path in images) {
       parts.add({
@@ -572,32 +453,135 @@ Reguli:
         }
       });
     }
-    parts.add({
-      'text': text.isEmpty
-          ? 'Analizează poza/pozele și adaugă în calendar ce găsești relevant.'
-          : text
-    });
+    parts.add({'text': text});
     contents.add({'role': 'user', 'parts': parts});
-
-    final useModel = images.isEmpty ? await fastModel(apiKey, model) : model;
-    final j = await _post(apiKey, useModel, {
+    final useModel = images.isEmpty ? await fastModel(key, model) : model;
+    final j = await _post(key, useModel, {
       'systemInstruction': {
         'parts': [
-          {'text': _system(upcoming, openNotes, rules, thisWeekEven)}
+          {'text': system}
         ]
       },
       'contents': contents,
       'generationConfig': {
-        'responseMimeType': 'application/json',
+        if (json) 'responseMimeType': 'application/json',
         'temperature': 0.2,
       },
     });
+    return _text(j);
+  }
 
-    var raw = _text(j).trim();
-    if (raw.startsWith('```')) {
-      raw = raw.replaceAll(RegExp(r'^```(json)?|```$'), '').trim();
-    }
-    final m = jsonDecode(raw) as Map<String, dynamic>;
+  static String _system(List<Event> upcoming, List<Note> openNotes,
+      List<Rule> rules, bool thisWeekEven) {
+    final rulesList = rules.isEmpty
+        ? '(none)'
+        : rules
+            .map((r) =>
+                '- R${r.id}: ${r.title} · ${r.daysLabel} ${r.timeLabel} · ${r.parityLabel}'
+                '${r.until != null ? ' · until ${DateFormat('yyyy-MM-dd').format(r.until!)}' : ''}'
+                '${r.active ? '' : ' [paused]'}')
+            .join('\n');
+    final notesList = openNotes.isEmpty
+        ? '(none)'
+        : openNotes
+            .take(30)
+            .map((n) => '- ${n.title}${n.pinned ? ' [pinned]' : ''}')
+            .join('\n');
+    final now = DateTime.now();
+    final f = DateFormat('yyyy-MM-dd EEE', 'en');
+    final list = upcoming.isEmpty
+        ? '(none)'
+        : upcoming
+            .map((e) =>
+                '- ${e.id != null ? '#${e.id} ' : ''}${f.format(e.start)} ${e.timeLabel} · ${e.title} [${e.category}]${e.priority ? ' [PRIORITY]' : ''}${e.recurring ? ' [recurring R${e.ruleId}]' : ''}')
+            .join('\n');
+    final lang = L.en ? 'English' : 'Romanian';
+    return '''
+You are the scheduling assistant inside a calendar app for people who juggle work shifts and studies.
+Always write "reply" in $lang (or in the language the user writes in). Be short and to the point.
+
+Current date and time: ${DateFormat('EEEE, yyyy-MM-dd HH:mm', 'en').format(now)} (local time).
+The current week is ${thisWeekEven ? 'EVEN' : 'ODD'} (user setting, for alternating schedules).
+
+Existing recurring schedule (rules):
+$rulesList
+
+Existing events (#id = single events for 30 days; recurring occurrences only for 3 days — use the rules and parity for the rest):
+$list
+
+Open notes (things without a date):
+$notesList
+
+Answer STRICTLY with one JSON object and nothing else:
+{
+  "reply": "short message for the user",
+  "events": [
+    {"title": "short title", "date": "YYYY-MM-DD", "start": "HH:MM", "end": "HH:MM" or null,
+     "category": "job" | "master" | "invatat" | "drum" | "personal" | "social" | "altele",
+     "priority": true | false, "reminder_minutes": 0 | 5 | 15 | 30 | 60 | 120 | 1440,
+     "notes": "useful details (room, address, what to bring)", "attach_photo": true | false}
+  ],
+  "notes": [
+    {"title": "short title", "body": "details (optional)", "category": "...", "pinned": true | false,
+     "attach_photo": true | false}
+  ],
+  "rules": [
+    {"title": "e.g. Math lecture (Prof. X) · Room 101", "days": [1, 3],
+     "parity": "all" | "even" | "odd", "start": "HH:MM", "end": "HH:MM", "category": "...",
+     "priority": true | false, "reminder_minutes": 0 | 15 | 30 | 60,
+     "from": "YYYY-MM-DD" or null, "until": "YYYY-MM-DD" or null, "skip": ["YYYY-MM-DD"]}
+  ],
+  "this_week_parity": "even" | "odd" | null,
+  "delete_events": [id],
+  "delete_rules": [id],
+  "update_events": [
+    {"id": id, "title": "...", "date": "YYYY-MM-DD", "start": "HH:MM", "end": "HH:MM",
+     "priority": true|false, "reminder_minutes": 30, "notes": "..."}
+  ],
+  "skip_rule_dates": [{"rule": id, "dates": ["YYYY-MM-DD"]}]
+}
+
+Categories: "job" = work / shifts, "master" = school / university / classes, "invatat" = studying,
+"drum" = commute / travel, "personal", "social" = friends / family / going out, "altele" = other.
+
+Rules:
+- Interpret relative dates (today, tomorrow, Thursday, next week) relative to the current date.
+- If you receive photos (timetable, poster, ticket, appointment, screenshot, note), read them carefully and extract the events.
+- Anything that repeats weekly (class timetable, work shifts, "Mon-Fri 10-16") goes into "rules", NOT "events". One rule per activity. "days": 1=Monday … 7=Sunday.
+- Timetables: ODD/EVEN week markers (RO: IMPAR/PAR) → "parity": "odd"/"even"; no marker → "all". Put subject, type, teacher and room in the title.
+- Do not create rules that already exist.
+- "update_events": when the user wants to CHANGE an existing event. Only changed fields plus the #id.
+- "skip_rule_dates": when one occurrence of a recurring rule does not happen on a day. Use the rule's R-id.
+- "delete_events" / "delete_rules": only when the user explicitly asks to delete something. Only ids from the lists.
+- "priority": true for important/urgent items, exams, deadlines, interviews, presentations, flights, trains.
+- Things WITHOUT a date/time (ideas, to buy, to read, "note that…") go into "notes", not "events".
+- If the user clearly wants a calendar event but the day is missing, ask and return "events": [].
+- If a new event overlaps the recurring schedule or another event, say so in "reply".
+- If the user only asks something ("what do I have tomorrow?"), answer from the lists with empty arrays.
+- In "reply", briefly confirm what you added or changed.
+''';
+  }
+
+  static Future<GeminiResult> ask({
+    required AiConfig cfg,
+    required List<HistoryTurn> history,
+    required String text,
+    required List<String> images,
+    required List<Event> upcoming,
+    List<Note> openNotes = const [],
+    List<Rule> rules = const [],
+    bool thisWeekEven = true,
+  }) async {
+    final raw = await Ai.complete(
+      cfg,
+      system: _system(upcoming, openNotes, rules, thisWeekEven),
+      history: [for (final h in history) (user: h.user, text: h.text)],
+      text: text.isEmpty
+          ? 'Analyze the photo(s) and add to the calendar what is relevant.'
+          : text,
+      images: images,
+    );
+    final m = jsonDecode(Ai.extractJson(raw)) as Map<String, dynamic>;
     final evs = <ProposedEvent>[];
     for (final x in (m['events'] as List? ?? [])) {
       if (x is! Map<String, dynamic>) continue;
@@ -637,7 +621,7 @@ Reguli:
       evs,
       notes: notes,
       rules: newRules,
-      thisWeekEven: par.startsWith('par') ? true : par.startsWith('impar') ? false : null,
+      thisWeekEven: _isEven(par),
       deleteEvents: ids(m['delete_events']),
       deleteRules: ids(m['delete_rules']),
       updateEvents: [
@@ -658,6 +642,13 @@ Reguli:
     );
   }
 
+  /// "even"/"para" → true, "odd"/"impara" → false.
+  static bool? _isEven(String par) {
+    if (par.startsWith('even') || par.startsWith('par')) return true;
+    if (par.startsWith('odd') || par.startsWith('impar')) return false;
+    return null;
+  }
+
   static Rule? parseRule(Map<String, dynamic> m) {
     final title = (m['title'] ?? '').toString().trim();
     final st = _hm(m['start']);
@@ -670,12 +661,13 @@ Reguli:
     }
     if (days == 0) return null;
     final par = (m['parity'] ?? '').toString().toLowerCase();
+    final parity = _isEven(par);
     final cat = m['category'];
     DateTime? date(dynamic v) => v is String ? DateTime.tryParse(v) : null;
     return Rule(
       title: title,
       days: days,
-      parity: par.startsWith('impar') ? 2 : par.startsWith('par') ? 1 : 0,
+      parity: parity == null ? 0 : (parity ? 1 : 2),
       startMin: st[0] * 60 + st[1],
       endMin: en[0] * 60 + en[1],
       category: categories.containsKey(cat) ? cat as String : 'master',
@@ -688,113 +680,6 @@ Reguli:
           .where((e) => DateTime.tryParse(e) != null)
           .toList(),
     );
-  }
-
-  // ---------------- Email ----------------
-
-  static const defaultEmailFilter =
-      'masteratul RCC de la USV Suceava (cursuri, laboratoare, seminare, examene, '
-      'colocvii, proiecte, teme, orar, secretariat, mesaje de la profesorii de la master) '
-      'și concursuri / competiții / hackathoane / conferințe științifice / call-uri '
-      'pentru lucrări la care poate participa ca student sau cu echipa de cercetare';
-
-  /// Returnează evenimentele găsite; `emailIndex` arată din ce email vin.
-  static Future<List<(Event, int)>> analyzeEmails({
-    required String apiKey,
-    required String model,
-    required List<EmailSnippet> emails,
-    required List<Event> upcoming,
-    required String filter,
-  }) async {
-    if (emails.isEmpty) return [];
-    final now = DateTime.now();
-    final f = DateFormat('yyyy-MM-dd EEE', 'ro');
-    final existing = upcoming.isEmpty
-        ? '(niciun eveniment)'
-        : upcoming
-            .map((e) => '- ${f.format(e.start)} ${e.timeLabel} · ${e.title}')
-            .join('\n');
-
-    final buf = StringBuffer();
-    for (var i = 0; i < emails.length; i++) {
-      final e = emails[i];
-      buf
-        ..writeln('=== EMAIL #$i ===')
-        ..writeln('De la: ${e.from}')
-        ..writeln('Data: ${e.date == null ? '?' : DateFormat('yyyy-MM-dd HH:mm').format(e.date!)}')
-        ..writeln('Subiect: ${e.subject}')
-        ..writeln(e.body)
-        ..writeln();
-    }
-
-    final system = '''
-Analizezi emailurile primite de un student la master, ca să-i completezi calendarul.
-Data și ora curentă: ${DateFormat('EEEE, yyyy-MM-dd HH:mm', 'ro').format(now)}.
-
-Utilizatorul vrea în calendar DOAR evenimente legate de:
-$filter
-
-IGNORĂ complet orice altceva: newslettere, reclame, magazine online, bănci, rețele sociale,
-jobul (Flanco/retail), alte programe de studiu sau facultăți care nu îl privesc, emailuri fără dată concretă.
-
-Pentru emailurile relevante, extrage evenimentele cu dată: cursuri, laboratoare, examene, colocvii,
-prezentări, ședințe, concursuri, hackathoane, conferințe, termene limită (predare proiect, înscriere, trimitere lucrare).
-- Termen limită fără oră: pune start "12:00", titlul începe cu "Termen: ".
-- Examene, termene limită și concursuri: "priority": true, "reminder_minutes": 1440.
-- Ignoră evenimentele din trecut.
-- Nu dubla evenimente deja existente în calendar:
-$existing
-- În "notes" pune detaliile utile: sala/locația, link, ce trebuie pregătit sau trimis.
-- Dacă niciun email nu e relevant, întoarce "events": [].
-
-Răspunde STRICT cu JSON:
-{"events": [{"email": <numărul emailului>, "title": "...", "date": "YYYY-MM-DD", "start": "HH:MM",
-"end": "HH:MM" sau null, "category": "master", "priority": true|false,
-"reminder_minutes": 0|15|30|60|120|1440, "notes": "..."}]}
-''';
-
-    final j = await _post(apiKey, model, {
-      'systemInstruction': {
-        'parts': [
-          {'text': system}
-        ]
-      },
-      'contents': [
-        {
-          'role': 'user',
-          'parts': [
-            {'text': buf.toString()}
-          ]
-        }
-      ],
-      'generationConfig': {
-        'responseMimeType': 'application/json',
-        'temperature': 0.1,
-      },
-    });
-
-    var raw = _text(j).trim();
-    if (raw.startsWith('```')) {
-      raw = raw.replaceAll(RegExp(r'^```(json)?|```$'), '').trim();
-    }
-    final m = jsonDecode(raw) as Map<String, dynamic>;
-    final out = <(Event, int)>[];
-    for (final x in (m['events'] as List? ?? [])) {
-      if (x is! Map<String, dynamic>) continue;
-      final e = _parse(x);
-      final idx = x['email'] is num ? (x['email'] as num).toInt() : -1;
-      if (e == null || e.start.isBefore(now.subtract(const Duration(hours: 1)))) {
-        continue;
-      }
-      e.source = 'email';
-      if (idx >= 0 && idx < emails.length) {
-        final src = emails[idx];
-        final origin = 'Din email: „${src.subject}” — ${src.from}';
-        e.notes = e.notes.isEmpty ? origin : '${e.notes}\n\n$origin';
-      }
-      out.add((e, idx));
-    }
-    return out;
   }
 
   static Event? _parse(Map<String, dynamic> m) {
@@ -810,7 +695,7 @@ Răspunde STRICT cu JSON:
       }
       final cat = m['category'];
       return Event(
-        title: (m['title'] ?? 'Eveniment').toString(),
+        title: (m['title'] ?? tr('Eveniment', 'Event')).toString(),
         start: start,
         end: end,
         priority: m['priority'] == true,

@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agenda.dart';
 import 'db.dart';
+import 'l10n.dart';
 import 'models.dart';
 
 class DeviceCalendar {
@@ -51,7 +52,7 @@ class CalSync {
         'calId': cal,
         'eventId': e.extId,
         'title': '${e.priority ? '⭐ ' : ''}${e.title}',
-        'description': _desc(e.notes, 'Adăugat din Organizator'),
+        'description': _desc(e.notes, tr('Adăugat din Organizator', 'Added from Organizator')),
         'start': e.start.millisecondsSinceEpoch,
         'end': e.effectiveEnd.millisecondsSinceEpoch,
       });

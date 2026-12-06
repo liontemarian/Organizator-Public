@@ -3,12 +3,19 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
-const categories = {
-  'job': 'Job',
-  'master': 'Master',
-  'personal': 'Personal',
-  'altele': 'Altele',
-};
+import 'l10n.dart';
+
+/// Categoriile (cheile rămân aceleași în baza de date; doar eticheta se traduce).
+/// 'job' = muncă / ture, 'master' = facultate / școală.
+Map<String, String> get categories => {
+      'job': tr('Muncă', 'Work'),
+      'master': tr('Facultate', 'School'),
+      'invatat': tr('Învățat', 'Study'),
+      'drum': tr('Drum', 'Commute'),
+      'personal': tr('Personal', 'Personal'),
+      'social': tr('Social', 'Social'),
+      'altele': tr('Altele', 'Other'),
+    };
 
 Color catColor(String c) {
   switch (c) {
@@ -18,23 +25,29 @@ Color catColor(String c) {
       return const Color(0xFF7048E8);
     case 'personal':
       return const Color(0xFF37B24D);
+    case 'invatat':
+      return const Color(0xFFF59F00);
+    case 'drum':
+      return const Color(0xFF495057);
+    case 'social':
+      return const Color(0xFFE64980);
     default:
       return const Color(0xFF868E96);
   }
 }
 
-const reminderOptions = {
-  0: 'La ora începerii',
-  5: '5 min înainte',
-  15: '15 min înainte',
-  30: '30 min înainte',
-  60: '1 oră înainte',
-  120: '2 ore înainte',
-  1440: '1 zi înainte',
-};
+Map<int, String> get reminderOptions => {
+      0: tr('La ora începerii', 'At start time'),
+      5: tr('5 min înainte', '5 min before'),
+      15: tr('15 min înainte', '15 min before'),
+      30: tr('30 min înainte', '30 min before'),
+      60: tr('1 oră înainte', '1 hour before'),
+      120: tr('2 ore înainte', '2 hours before'),
+      1440: tr('1 zi înainte', '1 day before'),
+    };
 
 String hm(DateTime d) => DateFormat('HH:mm').format(d);
-String dayLabel(DateTime d) => DateFormat('EEE d MMM', 'ro').format(d);
+String dayLabel(DateTime d) => DateFormat('EEE d MMM', L.loc).format(d);
 
 class Event {
   int? id;
@@ -118,7 +131,9 @@ class Event {
       );
 }
 
-const weekdayShort = ['L', 'Ma', 'Mi', 'J', 'V', 'S', 'D'];
+List<String> get weekdayShort => L.en
+    ? const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
+    : const ['L', 'Ma', 'Mi', 'J', 'V', 'S', 'D'];
 
 /// Regulă recurentă: ex. „Job, L–V 10:00–16:00, doar săptămânile pare”.
 class Rule {
@@ -168,15 +183,19 @@ class Rule {
   String get timeLabel => '${fmtMin(startMin)}–${fmtMin(endMin)}';
 
   String get daysLabel {
-    if (days == 0x1F) return 'L–V';
-    if (days == 0x60) return 'S–D';
-    if (days == 0x7F) return 'zilnic';
+    if (days == 0x1F) return tr('L–V', 'Mon–Fri');
+    if (days == 0x60) return tr('S–D', 'Sat–Sun');
+    if (days == 0x7F) return tr('zilnic', 'daily');
     return [for (var i = 0; i < 7; i++) if (days & (1 << i) != 0) weekdayShort[i]]
         .join(', ');
   }
 
   String get parityLabel =>
-      parity == 1 ? 'săpt. pare' : parity == 2 ? 'săpt. impare' : 'în fiecare săpt.';
+      parity == 1
+          ? tr('săpt. pare', 'even weeks')
+          : parity == 2
+              ? tr('săpt. impare', 'odd weeks')
+              : tr('în fiecare săpt.', 'every week');
 
   Map<String, Object?> toMap() => {
         'id': id,
@@ -232,6 +251,12 @@ class Note {
   DateTime created;
   DateTime updated;
 
+  /// Listă de bifat (dacă e goală, notița e text simplu).
+  List<CheckItem> items;
+
+  /// Evenimentul de care e legată notița (opțional).
+  int? eventId;
+
   Note({
     this.id,
     required this.title,
@@ -243,7 +268,10 @@ class Note {
     this.source = 'manual',
     DateTime? created,
     DateTime? updated,
+    List<CheckItem>? items,
+    this.eventId,
   })  : images = images ?? [],
+        items = items ?? [],
         created = created ?? DateTime.now(),
         updated = updated ?? DateTime.now();
 
@@ -258,7 +286,13 @@ class Note {
         'source': source,
         'created_ms': created.millisecondsSinceEpoch,
         'updated_ms': updated.millisecondsSinceEpoch,
+        'items': jsonEncode([for (final i in items) i.toJson()]),
+        'event_id': eventId,
       };
+
+  /// Tot textul notiței (pentru căutare).
+  String get searchText =>
+      '$title\n$body\n${items.map((i) => i.text).join('\n')}'.toLowerCase();
 
   factory Note.fromMap(Map<String, Object?> m) => Note(
         id: m['id'] as int?,
@@ -273,5 +307,21 @@ class Note {
         source: (m['source'] as String?) ?? 'manual',
         created: DateTime.fromMillisecondsSinceEpoch(m['created_ms'] as int),
         updated: DateTime.fromMillisecondsSinceEpoch(m['updated_ms'] as int),
+        items: [
+          for (final x in (jsonDecode((m['items'] as String?) ?? '[]') as List))
+            if (x is Map) CheckItem.fromJson(Map<String, dynamic>.from(x))
+        ],
+        eventId: m['event_id'] as int?,
       );
+}
+
+/// Un rând dintr-o listă de bifat.
+class CheckItem {
+  String text;
+  bool done;
+  CheckItem(this.text, {this.done = false});
+
+  Map<String, Object?> toJson() => {'t': text, 'd': done};
+  factory CheckItem.fromJson(Map<String, dynamic> m) =>
+      CheckItem((m['t'] ?? '').toString(), done: m['d'] == true);
 }

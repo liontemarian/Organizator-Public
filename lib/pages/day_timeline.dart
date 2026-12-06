@@ -3,6 +3,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../l10n.dart';
 import '../models.dart';
 
 /// Ziua pe ore: fiecare eveniment e un bloc poziționat după oră; evenimentele
@@ -264,11 +265,11 @@ class _NowNextBannerState extends State<NowNextBanner> {
   }
 
   String _in(Duration d) {
-    if (d.inMinutes < 1) return 'acum';
-    if (d.inMinutes < 60) return 'în ${d.inMinutes} min';
+    if (d.inMinutes < 1) return tr('acum', 'now');
+    if (d.inMinutes < 60) return tr('în ${d.inMinutes} min', 'in ${d.inMinutes} min');
     final h = d.inHours;
     final m = d.inMinutes % 60;
-    return m == 0 ? 'în $h h' : 'în $h h $m min';
+    return m == 0 ? tr('în $h h', 'in $h h') : tr('în $h h $m min', 'in $h h $m min');
   }
 
   @override
@@ -313,9 +314,10 @@ class _NowNextBannerState extends State<NowNextBanner> {
         borderRadius: BorderRadius.circular(14),
       ),
       child: Column(children: [
-        for (final e in current.take(2)) row('Acum:', e, 'până la ${hm(e.effectiveEnd)}'),
+        for (final e in current.take(2))
+          row(tr('Acum:', 'Now:'), e, tr('până la ${hm(e.effectiveEnd)}', 'until ${hm(e.effectiveEnd)}')),
         if (next.isNotEmpty)
-          row('Urmează:', next.first, '${hm(next.first.start)} · ${_in(next.first.start.difference(now))}'),
+          row(tr('Urmează:', 'Next:'), next.first, '${hm(next.first.start)} · ${_in(next.first.start.difference(now))}'),
       ]),
     );
   }

@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-
 import '../agenda.dart';
+import '../ai.dart';
 import '../db.dart';
-import '../email_sync.dart';
 import '../gemini.dart';
+import '../l10n.dart';
 import '../importer.dart';
 import '../models.dart';
 import '../photos.dart';
@@ -118,24 +117,22 @@ class _ChatPageState extends State<ChatPage> {
     // Text cu program recurent (JSON) → import direct, fără Gemini.
     if (_pending.isEmpty && ScheduleImport.looksLike(text)) {
       setState(() {
-        _push(ChatMsg(true, '📋 Program recurent (text lipit)'));
+        _push(ChatMsg(true, tr('📋 Program recurent (text lipit)', '📋 Recurring schedule (pasted text)')));
         _ctrl.clear();
         _busy = true;
       });
       try {
         final imp = ScheduleImport.parse(text);
-        if (imp.rules.isEmpty) throw Exception('n-am găsit nicio regulă în text');
+        if (imp.rules.isEmpty) throw Exception(tr('n-am găsit nicio regulă în text', 'no rules found in the text'));
         final removed = await imp.apply();
         setState(() => _push(ChatMsg(false,
-            'Am importat ${imp.rules.length} reguli de program recurent'
-            '${removed.isEmpty ? '' : ' și am șters ${removed.length} evenimente puse separat care se suprapuneau'}.',
+            tr('Am importat ${imp.rules.length} reguli de program recurent.',
+                'Imported ${imp.rules.length} recurring schedule rules.'),
             rules: imp.rules,
             deleted: removed,
-            parityNote: imp.weekEven == null
-                ? null
-                : 'Săptămâna aceasta e setată ca ${imp.weekEven! ? 'pară' : 'impară'}.')));
+            parityNote: imp.weekEven == null ? null : _parityNote(imp.weekEven!))));
       } catch (e) {
-        setState(() => _push(ChatMsg(false, 'Nu am putut importa textul: $e')));
+        setState(() => _push(ChatMsg(false, tr('Nu am putut importa textul: $e', 'Could not import the text: $e'))));
       } finally {
         if (mounted) setState(() => _busy = false);
         _toBottom();
@@ -143,15 +140,15 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
 
-    final prefs = await SharedPreferences.getInstance();
-    final key = prefs.getString('gemini_key') ?? '';
-    final model = prefs.getString('gemini_model') ?? Gemini.defaultModel;
-    if (key.isEmpty) {
+    final cfg = await AiConfig.load();
+    if (!cfg.ready) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Pune cheia Gemini în Setări mai întâi.')));
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(tr('Pune cheia AI în Setări → Asistent AI mai întâi.',
+              'Add your AI key in Settings → AI assistant first.'))));
       return;
     }
+    final perms = await AiPermissions.load();
 
     final imgs = List<String>.from(_pending);
     final history = _msgs
@@ -168,35 +165,8 @@ class _ChatPageState extends State<ChatPage> {
     _toBottom();
 
     try {
-      // Întrebări despre email → verificăm inboxul înainte să răspundă Gemini.
       final added = <Event>[];
-      var prompt = text;
-      if (RegExp(r'mail', caseSensitive: false).hasMatch(text)) {
-        final cfg = await EmailConfig.load();
-        if (!cfg.complete) {
-          prompt += '\n\n[Notă sistem: emailul nu e configurat. Spune-i utilizatorului '
-              'să pună adresa și parola de aplicație în Setări → Email.]';
-        } else {
-          // Dacă s-a verificat în ultimele 10 minute fără eroare, nu mai verificăm.
-          final last = prefs.getString('email_last_status') ?? '';
-          final at = DateTime.tryParse(last.split('|').first);
-          final recent = at != null &&
-              DateTime.now().difference(at).inMinutes < 10 &&
-              !last.contains('Eroare');
-          final r = recent
-              ? SyncResult(0, [])
-              : await EmailSync.run();
-          added.addAll(r.added);
-          if (mounted) {
-            setState(() => _push(ChatMsg(false,
-                recent ? '✉️ Emailul a fost verificat acum ${DateTime.now().difference(at!).inMinutes} min.' : '✉️ ${r.summary}')));
-          }
-          prompt += '\n\n[Notă sistem: tocmai am verificat emailurile noi. ${r.summary}'
-              '${r.added.isEmpty ? '' : ' Evenimente adăugate: ${r.added.map((e) => '${dayLabel(e.start)} ${e.timeLabel} ${e.title}').join('; ')}.'}'
-              ' Nu le adăuga din nou. Spune-i utilizatorului ce s-a găsit acum și '
-              'menționează și evenimentele marcate [din email] care sunt deja în calendar.]';
-        }
-      }
+      final prompt = text;
 
       final now = DateTime.now();
       final today = DateUtils.dateOnly(now);
@@ -210,8 +180,7 @@ class _ChatPageState extends State<ChatPage> {
       final upcoming = [...single, ...occ]..sort((a, b) => a.start.compareTo(b.start));
       final openNotes = await Db.notes(onlyOpen: true);
       final res = await Gemini.ask(
-        apiKey: key,
-        model: model,
+        cfg: cfg,
         history: history,
         text: prompt,
         images: imgs,
@@ -220,7 +189,63 @@ class _ChatPageState extends State<ChatPage> {
         rules: rules,
         thisWeekEven: parity.isEven(now),
       );
-      if (res.thisWeekEven != null) await Parity.setCurrent(res.thisWeekEven!);
+      // Permisiuni: ce nu are voie AI-ul să facă e ignorat (și i se spune utilizatorului).
+      final blocked = <String>[];
+      if (!perms.add && (res.events.isNotEmpty || res.rules.isNotEmpty || res.notes.isNotEmpty)) {
+        blocked.add(tr('să adauge', 'add'));
+        res.events.clear();
+        res.rules.clear();
+        res.notes.clear();
+      }
+      if (!perms.edit && (res.updateEvents.isNotEmpty || res.skipRuleDates.isNotEmpty)) {
+        blocked.add(tr('să modifice', 'edit'));
+        res.updateEvents.clear();
+        res.skipRuleDates.clear();
+      }
+      if (!perms.delete && (res.deleteEvents.isNotEmpty || res.deleteRules.isNotEmpty)) {
+        blocked.add(tr('să șteargă', 'delete'));
+        res.deleteEvents.clear();
+        res.deleteRules.clear();
+      }
+      // Confirmare înainte de ștergeri sau de multe modificări odată.
+      final deletions = res.deleteEvents.length + res.deleteRules.length;
+      final edits = res.updateEvents.length + res.skipRuleDates.length;
+      if (perms.confirm && (deletions > 0 || edits > 3) && mounted) {
+        final names = [
+          for (final id in res.deleteEvents)
+            ...single.where((e) => e.id == id).map((e) => '🗑 ${dayLabel(e.start)} ${e.title}'),
+          for (final id in res.deleteRules)
+            ...rules.where((r) => r.id == id).map((r) => '🗑 ⟳ ${r.title}'),
+          for (final u in res.updateEvents)
+            ...single.where((e) => '${e.id}' == '${u['id']}'.replaceAll(RegExp(r'[^0-9]'), ''))
+                .map((e) => '✏️ ${e.title}'),
+        ];
+        final ok = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: Text(tr('Confirmi modificările AI?', 'Confirm the AI changes?')),
+            content: SingleChildScrollView(
+                child: Text([
+              if (deletions > 0) tr('Șterge $deletions element(e).', 'Deletes $deletions item(s).'),
+              if (edits > 0) tr('Modifică $edits element(e).', 'Changes $edits item(s).'),
+              '',
+              ...names.take(12),
+            ].join('\n'))),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Nu', 'No'))),
+              FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Da, aplică', 'Yes, apply'))),
+            ],
+          ),
+        );
+        if (ok != true) {
+          res.deleteEvents.clear();
+          res.deleteRules.clear();
+          res.updateEvents.clear();
+          res.skipRuleDates.clear();
+          blocked.add(tr('modificările refuzate de tine', 'the changes you declined'));
+        }
+      }
+      if (res.thisWeekEven != null && perms.edit) await Parity.setCurrent(res.thisWeekEven!);
       final newRules = <Rule>[];
       for (final r in res.rules) {
         await Db.saveRule(r);
@@ -281,7 +306,23 @@ class _ChatPageState extends State<ChatPage> {
         await Db.saveNote(n);
         notes.add(n);
       }
-      setState(() => _push(ChatMsg(false, res.reply.isEmpty ? 'Gata.' : res.reply,
+      // Istoricul acțiunilor AI (Setări → Asistent AI → Istoric).
+      final log = [
+        ...added.map((e) => '+ ${dayLabel(e.start)} ${e.timeLabel} ${e.title}'),
+        ...notes.map((n) => '+ ${tr('notiță', 'note')}: ${n.title}'),
+        ...newRules.map((r) => '+ ⟳ ${r.title} ${r.daysLabel} ${r.timeLabel}'),
+        ...updated.map((u) => '✏️ ${u.$1.title} → ${dayLabel(u.$1.start)} ${u.$1.timeLabel}'),
+        ...skipped.map((sk) => '⤼ ${sk.$1.title}: ${sk.$2.join(', ')}'),
+        ...deleted.map((e) => '🗑 ${dayLabel(e.start)} ${e.title}'),
+        ...deletedRules.map((r) => '🗑 ⟳ ${r.title}'),
+      ];
+      if (log.isNotEmpty) await Db.addAiLog(log.join('\n'));
+      final reply = (res.reply.isEmpty ? tr('Gata.', 'Done.') : res.reply) +
+          (blocked.isEmpty
+              ? ''
+              : tr('\n\n🔒 Nu am voie ${blocked.join(', ')} (Setări → Asistent AI → Permisiuni).',
+                  '\n\n🔒 Not allowed to ${blocked.join(', ')} (Settings → AI assistant → Permissions).'));
+      setState(() => _push(ChatMsg(false, reply,
           added: added,
           notes: notes,
           clashes: clashes,
@@ -290,27 +331,29 @@ class _ChatPageState extends State<ChatPage> {
           deletedRules: deletedRules,
           updated: updated,
           skipped: skipped,
-          parityNote: res.thisWeekEven == null
-              ? null
-              : 'Săptămâna aceasta e setată ca ${res.thisWeekEven! ? 'pară' : 'impară'}.')));
+          parityNote: res.thisWeekEven == null ? null : _parityNote(res.thisWeekEven!))));
     } catch (err) {
-      setState(() => _push(ChatMsg(false, 'Eroare: $err')));
+      setState(() => _push(ChatMsg(false, tr('Eroare: $err', 'Error: $err'))));
     } finally {
       if (mounted) setState(() => _busy = false);
       _toBottom();
     }
   }
 
+  String _parityNote(bool even) => even
+      ? tr('Săptămâna aceasta e setată ca pară.', 'This week is set as even.')
+      : tr('Săptămâna aceasta e setată ca impară.', 'This week is set as odd.');
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Asistent'),
+        title: Text(tr('Asistent', 'Assistant')),
         actions: [
           if (_msgs.isNotEmpty)
             IconButton(
-              tooltip: 'Conversație nouă',
+              tooltip: tr('Conversație nouă', 'New conversation'),
               icon: const Icon(Icons.refresh),
               onPressed: () {
                 setState(_msgs.clear);
@@ -339,8 +382,9 @@ class _ChatPageState extends State<ChatPage> {
                             Expanded(
                               child: Text(
                                 _msgs.isNotEmpty && _msgs.last.images.isNotEmpty
-                                    ? 'Citesc poza… la orare poate dura 1–2 minute.'
-                                    : 'Mă gândesc…',
+                                    ? tr('Citesc poza… la orare poate dura 1–2 minute.',
+                                        'Reading the photo… timetables can take 1–2 minutes.')
+                                    : tr('Mă gândesc…', 'Thinking…'),
                                 style: TextStyle(color: cs.outline),
                               ),
                             ),
@@ -388,7 +432,7 @@ class _ChatPageState extends State<ChatPage> {
                   maxLines: 5,
                   textCapitalization: TextCapitalization.sentences,
                   decoration: InputDecoration(
-                    hintText: 'Ex: joi la 18 am examen, e important',
+                    hintText: tr('Ex: joi la 18 am examen, e important', 'E.g. exam on Thursday at 6pm, important'),
                     filled: true,
                     border: OutlineInputBorder(
                         borderRadius: BorderRadius.circular(24),
@@ -417,13 +461,21 @@ class _ChatPageState extends State<ChatPage> {
             Icon(Icons.auto_awesome, size: 48, color: cs.primary),
             const SizedBox(height: 12),
             Text(
-              'Scrie-mi ce ai de făcut sau trimite o poză\n(orar, afiș, bilet, programare).\n\n'
-              '„Luni-vineri job 10-16 și facultate 16-20 până la Crăciun”\n'
-              '„Mâine la 9 dentist, prioritar, anunță-mă cu o oră înainte”\n'
-              '„Ce am joi?”\n'
-              '„Mută dentistul de mâine la 11”\n'
-              '„Nu am curs de SDR pe 1 decembrie”\n'
-              '„Notează să cumpăr un cablu USB-C”',
+              tr(
+                  'Scrie-mi ce ai de făcut sau trimite o poză\n(orar, afiș, bilet, programare).\n\n'
+                      '„Luni-vineri job 10-16 și facultate 16-20 până la Crăciun”\n'
+                      '„Mâine la 9 dentist, prioritar, anunță-mă cu o oră înainte”\n'
+                      '„Ce am joi?”\n'
+                      '„Mută dentistul de mâine la 11”\n'
+                      '„Notează să cumpăr un cablu USB-C”\n\n'
+                      'Folosește cheia ta AI (Setări → Asistent AI).',
+                  'Tell me what you need to do or send a photo\n(timetable, poster, ticket, appointment).\n\n'
+                      '“Mon–Fri work 10–16 and classes 16–20 until Christmas”\n'
+                      '“Dentist tomorrow at 9, important, remind me an hour before”\n'
+                      '“What do I have on Thursday?”\n'
+                      '“Move tomorrow\'s dentist to 11”\n'
+                      '“Note to buy a USB-C cable”\n\n'
+                      'Uses your own AI key (Settings → AI assistant).'),
               textAlign: TextAlign.center,
               style: TextStyle(color: cs.outline),
             ),
@@ -492,7 +544,7 @@ class _ChatPageState extends State<ChatPage> {
                   '${e.images.isNotEmpty ? ' · 📷' : ''}',
                   style: TextStyle(fontSize: 12, color: cs.outline)),
               if (m.clashes[e] != null)
-                Text('⚠️ Se suprapune cu: ${m.clashes[e]}',
+                Text(tr('⚠️ Se suprapune cu: ${m.clashes[e]}', '⚠️ Overlaps with: ${m.clashes[e]}'),
                     style: const TextStyle(fontSize: 12, color: Colors.orange)),
             ]),
           ),
@@ -501,7 +553,7 @@ class _ChatPageState extends State<ChatPage> {
               await Db.delete(e);
               setState(() => m.added.remove(e));
             },
-            child: const Text('Anulează'),
+            child: Text(tr('Anulează', 'Undo')),
           ),
         ]),
       );
@@ -520,7 +572,7 @@ class _ChatPageState extends State<ChatPage> {
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(n.title, style: const TextStyle(fontWeight: FontWeight.w600)),
-              Text('Notiță${n.pinned ? ' · 📌' : ''}${n.images.isNotEmpty ? ' · 📷' : ''}',
+              Text('${tr('Notiță', 'Note')}${n.pinned ? ' · 📌' : ''}${n.images.isNotEmpty ? ' · 📷' : ''}',
                   style: TextStyle(fontSize: 12, color: cs.outline)),
             ]),
           ),
@@ -529,7 +581,7 @@ class _ChatPageState extends State<ChatPage> {
               await Db.deleteNote(n);
               setState(() => m.notes.remove(n));
             },
-            child: const Text('Anulează'),
+            child: Text(tr('Anulează', 'Undo')),
           ),
         ]),
       );
@@ -550,8 +602,8 @@ class _ChatPageState extends State<ChatPage> {
               Text(r.title, style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
                   '${r.daysLabel} · ${r.timeLabel} · ${r.parityLabel}'
-                  '${r.until != null ? ' · până pe ${dayLabel(r.until!)}' : ''}'
-                  '${r.skip.isNotEmpty ? ' · ${r.skip.length} zile sărite' : ''}'
+                  '${r.until != null ? ' · ${tr('până pe', 'until')} ${dayLabel(r.until!)}' : ''}'
+                  '${r.skip.isNotEmpty ? ' · ${r.skip.length} ${tr('zile sărite', 'skipped days')}' : ''}'
                   '${r.priority ? ' · ⭐' : ''}',
                   style: TextStyle(fontSize: 12, color: cs.outline)),
             ]),
@@ -561,7 +613,7 @@ class _ChatPageState extends State<ChatPage> {
               await Db.deleteRule(r);
               setState(() => m.rules.remove(r));
             },
-            child: const Text('Anulează'),
+            child: Text(tr('Anulează', 'Undo')),
           ),
         ]),
       );
@@ -596,8 +648,8 @@ class _ChatPageState extends State<ChatPage> {
       catColor(after.category),
       Icons.edit_calendar_outlined,
       after.title,
-      'Modificat: ${dayLabel(before.start)} ${before.timeLabel} → ${dayLabel(after.start)} ${after.timeLabel}',
-      'Anulează',
+      '${tr('Modificat', 'Changed')}: ${dayLabel(before.start)} ${before.timeLabel} → ${dayLabel(after.start)} ${after.timeLabel}',
+      tr('Anulează', 'Undo'),
       () async {
         before
           ..id = after.id
@@ -615,8 +667,8 @@ class _ChatPageState extends State<ChatPage> {
       catColor(r.category),
       Icons.event_busy,
       r.title,
-      'Sărit pe ${dates.map((d) => dayLabel(DateTime.parse(d))).join(', ')}',
-      'Anulează',
+      '${tr('Sărit pe', 'Skipped on')} ${dates.map((d) => dayLabel(DateTime.parse(d))).join(', ')}',
+      tr('Anulează', 'Undo'),
       () async {
         r.skip.removeWhere(dates.contains);
         await Db.saveRule(r);
@@ -643,7 +695,7 @@ class _ChatPageState extends State<ChatPage> {
         const SizedBox(width: 8),
         Expanded(
           child: Text(
-            'Șterse (${names.length}): ${names.take(6).join(', ')}${names.length > 6 ? '…' : ''}',
+            '${tr('Șterse', 'Deleted')} (${names.length}): ${names.take(6).join(', ')}${names.length > 6 ? '…' : ''}',
             style: const TextStyle(fontSize: 13),
           ),
         ),
@@ -664,7 +716,7 @@ class _ChatPageState extends State<ChatPage> {
               m.deletedRules.clear();
             });
           },
-          child: const Text('Restaurează'),
+          child: Text(tr('Restaurează', 'Restore')),
         ),
       ]),
     );

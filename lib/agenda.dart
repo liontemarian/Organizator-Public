@@ -118,6 +118,24 @@ class Agenda {
     }).toList();
   }
 
+  /// Toate perechile care se suprapun dintr-o listă (ex. următoarele 30 de zile).
+  /// Aparițiile aceleiași reguli nu se pun în conflict între ele.
+  static List<(Event, Event)> allConflicts(List<Event> evs) {
+    final list = [...evs]..sort((a, b) => a.start.compareTo(b.start));
+    final out = <(Event, Event)>[];
+    for (var i = 0; i < list.length; i++) {
+      final a = list[i];
+      for (var j = i + 1; j < list.length; j++) {
+        final b = list[j];
+        if (!b.start.isBefore(a.effectiveEnd)) break;
+        if (a.ruleId != null && a.ruleId == b.ruleId) continue;
+        if (a.id != null && a.id == b.id) continue;
+        if (a.overlaps(b)) out.add((a, b));
+      }
+    }
+    return out;
+  }
+
   static String conflictText(List<Event> c) =>
       c.map((o) => '${o.title} (${o.timeLabel})').join(', ');
 }

@@ -3,11 +3,13 @@ import 'package:intl/intl.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'agenda.dart';
+import 'ai_summary.dart';
 import 'db.dart';
+import 'l10n.dart';
 import 'models.dart';
 import 'notifications.dart';
 
-/// Rezumatul de dimineață: generat local (fără Gemini), programat pe 7 zile
+/// Rezumatul de dimineață: generat local (fără AI), programat pe 7 zile
 /// înainte și refăcut la fiecare modificare.
 class DailySummary {
   static Future<bool> enabled() async =>
@@ -27,7 +29,7 @@ class DailySummary {
   static String dayText(List<Event> evs, List<Note> pinned) {
     final b = StringBuffer();
     if (evs.isEmpty) {
-      b.write('Nimic programat. Zi liberă!');
+      b.write(tr('Nimic programat. Zi liberă!', 'Nothing scheduled. Free day!'));
     } else {
       b.write(evs
           .map((e) => '${e.timeLabel}  ${e.title}${e.priority ? ' ⭐' : ''}')
@@ -54,10 +56,12 @@ class DailySummary {
       final when = day.add(Duration(minutes: min));
       if (!when.isAfter(DateTime.now())) continue;
       final evs = await Agenda.day(day);
+      final ai = i == 0 ? await AiSummary.cached(day) : null;
+      final body = ai == null ? dayText(evs, pinned) : '✨ $ai\n\n${dayText(evs, pinned)}';
       await Notif.at(
         Notif.summaryBase + i,
-        '☀️ ${toBeginningOfSentenceCase(DateFormat('EEEE, d MMMM', 'ro').format(day))}',
-        dayText(evs, pinned),
+        '☀️ ${toBeginningOfSentenceCase(DateFormat('EEEE, d MMMM', L.loc).format(day))}',
+        body,
         when,
         summary: true,
       );

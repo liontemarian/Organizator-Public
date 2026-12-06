@@ -5,11 +5,13 @@ import 'package:table_calendar/table_calendar.dart';
 
 import '../agenda.dart';
 import '../db.dart';
-import '../email_sync.dart';
+import '../l10n.dart';
 import '../models.dart';
 import 'day_timeline.dart';
 import 'event_edit_page.dart';
+import 'import_page.dart';
 import 'rules_page.dart';
+import 'shifts_page.dart';
 
 class CalendarPage extends StatefulWidget {
   const CalendarPage({super.key});
@@ -76,28 +78,6 @@ class _CalendarPageState extends State<CalendarPage> {
 
   List<Event> _events(DateTime d) => _byDay[DateUtils.dateOnly(d)] ?? [];
 
-  bool _syncing = false;
-
-  Future<void> _syncEmail() async {
-    final cfg = await EmailConfig.load();
-    if (!mounted) return;
-    if (!cfg.complete) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-          content: Text('Configurează emailul în Setări mai întâi.')));
-      return;
-    }
-    setState(() => _syncing = true);
-    final r = await EmailSync.run();
-    if (!mounted) return;
-    setState(() => _syncing = false);
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-      content: Text(r.added.isEmpty
-          ? r.summary
-          : '${r.summary}\n${r.added.map((e) => '• ${dayLabel(e.start)} ${hm(e.start)} ${e.title}').join('\n')}'),
-      duration: const Duration(seconds: 6),
-    ));
-  }
-
   void _open(Event? e, {DateTime? at}) {
     if (e != null && e.recurring) {
       _openRecurring(e);
@@ -125,13 +105,14 @@ class _CalendarPageState extends State<CalendarPage> {
           ),
           ListTile(
             leading: const Icon(Icons.event_busy),
-            title: Text('Sari doar ${DateFormat('EEEE, d MMM', 'ro').format(e.start)}'),
-            subtitle: const Text('Ex. zi liberă, concediu, deplasare'),
+            title: Text(tr('Sari doar ${DateFormat('EEEE, d MMM', L.loc).format(e.start)}',
+                'Skip only ${DateFormat('EEEE, d MMM', L.loc).format(e.start)}')),
+            subtitle: Text(tr('Ex. zi liberă, concediu, deplasare', 'E.g. day off, holiday, trip')),
             onTap: () => Navigator.pop(c, 'skip'),
           ),
           ListTile(
             leading: const Icon(Icons.edit_outlined),
-            title: const Text('Editează regula'),
+            title: Text(tr('Editează regula', 'Edit the rule')),
             onTap: () => Navigator.pop(c, 'edit'),
           ),
         ]),
@@ -142,9 +123,10 @@ class _CalendarPageState extends State<CalendarPage> {
       await Db.saveRule(rule);
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text('${rule.title} sărit pe ${DateFormat('d MMM', 'ro').format(e.start)}'),
+        content: Text(tr('${rule.title} sărit pe ${DateFormat('d MMM', L.loc).format(e.start)}',
+            '${rule.title} skipped on ${DateFormat('d MMM', L.loc).format(e.start)}')),
         action: SnackBarAction(
-          label: 'Anulează',
+          label: tr('Anulează', 'Undo'),
           onPressed: () {
             rule.skip.remove(Agenda.dayKey(e.start));
             Db.saveRule(rule);
@@ -165,26 +147,26 @@ class _CalendarPageState extends State<CalendarPage> {
       appBar: AppBar(
         title: const Text('Organizator'),
         actions: [
-          _syncing
-              ? const Padding(
-                  padding: EdgeInsets.all(14),
-                  child: SizedBox(
-                      width: 20,
-                      height: 20,
-                      child: CircularProgressIndicator(strokeWidth: 2)))
-              : IconButton(
-                  tooltip: 'Verifică emailul',
-                  icon: const Icon(Icons.mark_email_unread_outlined),
-                  onPressed: _syncEmail,
-                ),
           IconButton(
-            tooltip: 'Program recurent',
+            tooltip: tr('Import orar din poză', 'Import timetable from photo'),
+            icon: const Icon(Icons.document_scanner_outlined),
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const ImportPage())),
+          ),
+          IconButton(
+            tooltip: tr('Ture', 'Shifts'),
+            icon: const Icon(Icons.work_history_outlined),
+            onPressed: () => Navigator.push(context,
+                MaterialPageRoute(builder: (_) => const ShiftsPage())),
+          ),
+          IconButton(
+            tooltip: tr('Program recurent', 'Recurring schedule'),
             icon: const Icon(Icons.repeat),
             onPressed: () => Navigator.push(context,
                 MaterialPageRoute(builder: (_) => const RulesPage())),
           ),
           IconButton(
-            tooltip: 'Azi',
+            tooltip: tr('Azi', 'Today'),
             icon: const Icon(Icons.today),
             onPressed: () {
               setState(() {
@@ -198,16 +180,16 @@ class _CalendarPageState extends State<CalendarPage> {
       ),
       body: Column(children: [
         TableCalendar<Event>(
-          locale: 'ro',
+          locale: L.loc,
           firstDay: DateTime(2020),
           lastDay: DateTime(2035, 12, 31),
           focusedDay: _focused,
           startingDayOfWeek: StartingDayOfWeek.monday,
           calendarFormat: _format,
-          availableCalendarFormats: const {
-            CalendarFormat.month: 'Lună',
-            CalendarFormat.twoWeeks: '2 săpt.',
-            CalendarFormat.week: 'Săpt.',
+          availableCalendarFormats: {
+            CalendarFormat.month: tr('Lună', 'Month'),
+            CalendarFormat.twoWeeks: tr('2 săpt.', '2 weeks'),
+            CalendarFormat.week: tr('Săpt.', 'Week'),
           },
           headerStyle: const HeaderStyle(
               titleCentered: true, formatButtonShowsNext: false),
@@ -264,14 +246,14 @@ class _CalendarPageState extends State<CalendarPage> {
             Expanded(
               child: Text(
                 toBeginningOfSentenceCase(
-                        DateFormat('EEEE, d MMMM', 'ro').format(_selected)) ??
+                        DateFormat('EEEE, d MMMM', L.loc).format(_selected)) ??
                     '',
                 style: Theme.of(context).textTheme.titleMedium,
               ),
             ),
             Text('${dayEvents.length}', style: TextStyle(color: cs.outline)),
             IconButton(
-              tooltip: _hours ? 'Vedere listă' : 'Vedere pe ore',
+              tooltip: _hours ? tr('Vedere listă', 'List view') : tr('Vedere pe ore', 'Hour view'),
               icon: Icon(_hours ? Icons.view_agenda_outlined : Icons.schedule),
               onPressed: () => _setHours(!_hours),
             ),
@@ -293,7 +275,9 @@ class _CalendarPageState extends State<CalendarPage> {
                   )
                 : dayEvents.isEmpty
                     ? Center(
-                        child: Text('Nimic programat.\nApasă + sau scrie-i asistentului.',
+                        child: Text(
+                            tr('Nimic programat.\nApasă + sau scrie-i asistentului.',
+                                'Nothing scheduled.\nTap + or ask the assistant.'),
                             textAlign: TextAlign.center,
                             style: TextStyle(color: cs.outline)))
                     : ListView.builder(
@@ -343,7 +327,8 @@ class _CalendarPageState extends State<CalendarPage> {
                       const Spacer(),
                       if (clash.isNotEmpty) ...[
                         Tooltip(
-                          message: 'Se suprapune cu: ${Agenda.conflictText(clash)}',
+                          message: tr('Se suprapune cu: ${Agenda.conflictText(clash)}',
+                              'Overlaps with: ${Agenda.conflictText(clash)}'),
                           child: const Icon(Icons.warning_amber_rounded,
                               size: 18, color: Colors.orange),
                         ),
@@ -351,10 +336,6 @@ class _CalendarPageState extends State<CalendarPage> {
                       ],
                       if (e.recurring) ...[
                         const Icon(Icons.repeat, size: 16),
-                        const SizedBox(width: 6),
-                      ],
-                      if (e.fromEmail) ...[
-                        const Icon(Icons.mail_outline, size: 16),
                         const SizedBox(width: 6),
                       ],
                       if (e.images.isNotEmpty) ...[
@@ -368,7 +349,9 @@ class _CalendarPageState extends State<CalendarPage> {
                     const SizedBox(height: 4),
                     Text(e.title, style: Theme.of(context).textTheme.titleSmall),
                     if (clash.isNotEmpty)
-                      Text('⚠️ Se suprapune cu: ${Agenda.conflictText(clash)}',
+                      Text(
+                          tr('⚠️ Se suprapune cu: ${Agenda.conflictText(clash)}',
+                              '⚠️ Overlaps with: ${Agenda.conflictText(clash)}'),
                           style: const TextStyle(fontSize: 12, color: Colors.orange)),
                     if (e.notes.isNotEmpty)
                       Text(e.notes,

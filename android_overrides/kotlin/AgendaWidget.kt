@@ -1,4 +1,4 @@
-package ro.marian.organizator
+package com.liontemarian.organizator
 
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
@@ -33,14 +33,22 @@ class AgendaWidget : AppWidgetProvider() {
             cal.add(Calendar.DAY_OF_YEAR, 1)
             val tomorrow = prefs.getString("flutter.widget_d_" + keyFmt.format(cal.time), null)
 
-            val title = SimpleDateFormat("EEEE, d MMMM", Locale("ro", "RO")).format(Date())
+            val en = prefs.getString("flutter.app_lang_resolved", "ro") == "en"
+            val ai = prefs.getString("flutter.widget_ai_" + keyFmt.format(Date()), null)
+            val locale = if (en) Locale.ENGLISH else Locale("ro", "RO")
+            val title = SimpleDateFormat("EEEE, d MMMM", locale).format(Date())
                 .replaceFirstChar { it.uppercase() }
-            val todayText = when {
-                today == null -> "Deschide aplicația o dată ca să se încarce programul."
-                today.isBlank() -> "Nimic programat azi."
+            val list = when {
+                today == null -> if (en) "Open the app once to load your schedule." else "Deschide aplicația o dată ca să se încarce programul."
+                today.isBlank() -> if (en) "Nothing scheduled today." else "Nimic programat azi."
                 else -> today
             }
-            val tomorrowText = if (tomorrow.isNullOrBlank()) "Mâine: nimic programat" else "Mâine\n$tomorrow"
+            val todayText = if (ai.isNullOrBlank()) list else "✨ $ai\n\n$list"
+            val tomorrowText = if (tomorrow.isNullOrBlank()) {
+                if (en) "Tomorrow: nothing scheduled" else "Mâine: nimic programat"
+            } else {
+                (if (en) "Tomorrow\n" else "Mâine\n") + tomorrow
+            }
 
             val views = RemoteViews(context.packageName, R.layout.agenda_widget)
             views.setTextViewText(R.id.w_title, title)

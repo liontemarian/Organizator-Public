@@ -1,4 +1,4 @@
-name: Build APK
+name: Build
 
 on:
   push:
@@ -26,29 +26,50 @@ jobs:
 
       - name: Generează proiectul Android
         run: |
-          flutter create --org ro.marian --project-name organizator --platforms android .
+          flutter create --org com.liontemarian --project-name organizator --platforms android .
           rm -f test/widget_test.dart
           cp android_overrides/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
-          # Cod nativ: widget, calendar, backup
-          KT=android/app/src/main/kotlin/ro/marian/organizator
+          KT=android/app/src/main/kotlin/com/liontemarian/organizator
           mkdir -p "$KT"
           cp android_overrides/kotlin/*.kt "$KT"/
           cp -r android_overrides/res/. android/app/src/main/res/
           python3 ci/patch_gradle.py
-          # Aceeași cheie la fiecare build → actualizările se instalează peste, fără pierdere de date
           mkdir -p ~/.android && cp ci/debug.keystore ~/.android/debug.keystore
+
+      - name: Cheia de semnare pentru Play Store (dacă e configurată în Secrets)
+        env:
+          KEYSTORE_B64: ${{ secrets.RELEASE_KEYSTORE_B64 }}
+          KEYSTORE_PASS: ${{ secrets.RELEASE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: python3 ci/release_signing.py
 
       - run: flutter pub get
 
+      - name: Analiză cod
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+
+      - name: Teste
+        run: flutter test
+
       - run: flutter build apk --release
 
-      - name: Redenumește APK
-        run: cp build/app/outputs/flutter-apk/app-release.apk organizator-${{ github.run_number }}.apk
+      - run: flutter build appbundle --release
+
+      - name: Redenumește
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk organizator-${{ github.run_number }}.apk
+          cp build/app/outputs/bundle/release/app-release.aab organizator-${{ github.run_number }}.aab
 
       - uses: actions/upload-artifact@v4
         with:
           name: organizator-apk
           path: organizator-${{ github.run_number }}.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: organizator-aab
+          path: organizator-${{ github.run_number }}.aab
 
       - name: Publică în Releases (link direct pentru telefon)
         if: github.ref == 'refs/heads/main'
@@ -56,4 +77,45 @@ jobs:
         with:
           tag_name: build-${{ github.run_number }}
           name: Organizator build ${{ github.run_number }}
-          files: organizator-${{ github.run_number }}.apk
+          files: |
+            organizator-${{ github.run_number }}.apk
+            organizator-${{ github.run_number }}.aab
+
+  emulator:
+    # Pornește aplicația pe un emulator Android și face capturi de ecran.
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: organizator-apk
+
+      - name: Activează KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 34
+          target: google_apis
+          arch: x86_64
+          disable-animations: true
+          script: |
+            mkdir -p shots
+            adb install -r organizator-*.apk
+            adb shell pm grant com.liontemarian.organizator android.permission.POST_NOTIFICATIONS || true
+            adb shell am start -n com.liontemarian.organizator/.MainActivity
+            sleep 25
+            adb exec-out screencap -p > shots/01-pornire.png
+            adb logcat -d -s flutter:V AndroidRuntime:E > shots/logcat.txt || true
+            adb shell input keyevent 4 || true
+            sleep 2
+            adb exec-out screencap -p > shots/02-dupa-back.png
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturi-emulator
+          path: shots/

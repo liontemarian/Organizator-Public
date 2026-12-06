@@ -1,4 +1,4 @@
-package ro.marian.organizator
+package com.liontemarian.organizator
 
 import android.Manifest
 import android.app.Activity

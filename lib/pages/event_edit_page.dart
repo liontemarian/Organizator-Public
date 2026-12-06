@@ -3,8 +3,10 @@ import 'package:intl/intl.dart';
 
 import '../agenda.dart';
 import '../db.dart';
+import '../l10n.dart';
 import '../models.dart';
 import '../photos.dart';
+import 'notes_page.dart';
 
 class EventEditPage extends StatefulWidget {
   final Event? event;
@@ -63,7 +65,7 @@ class _EventEditPageState extends State<EventEditPage> {
   Future<void> _save() async {
     if (_title.text.trim().isEmpty) {
       ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Pune un titlu.')));
+          .showSnackBar(SnackBar(content: Text(tr('Pune un titlu.', 'Add a title.'))));
       return;
     }
     final start =
@@ -93,16 +95,16 @@ class _EventEditPageState extends State<EventEditPage> {
         context: context,
         builder: (c) => AlertDialog(
           icon: const Icon(Icons.warning_amber_rounded, color: Colors.orange),
-          title: const Text('Se suprapune'),
-          content: Text('În același interval ai deja:\n\n'
+          title: Text(tr('Se suprapune', 'Overlap')),
+          content: Text('${tr('În același interval ai deja:', 'In the same interval you already have:')}\n\n'
               '${clash.map((o) => '• ${o.title} (${o.timeLabel})').join('\n')}'),
           actions: [
             TextButton(
                 onPressed: () => Navigator.pop(c, false),
-                child: const Text('Modific ora')),
+                child: Text(tr('Modific ora', 'Change time'))),
             FilledButton(
                 onPressed: () => Navigator.pop(c, true),
-                child: const Text('Salvează oricum')),
+                child: Text(tr('Salvează oricum', 'Save anyway'))),
           ],
         ),
       );
@@ -116,14 +118,14 @@ class _EventEditPageState extends State<EventEditPage> {
     final ok = await showDialog<bool>(
       context: context,
       builder: (c) => AlertDialog(
-        title: const Text('Ștergi evenimentul?'),
+        title: Text(tr('Ștergi evenimentul?', 'Delete the event?')),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(c, false),
-              child: const Text('Nu')),
+              child: Text(tr('Nu', 'No'))),
           FilledButton(
               onPressed: () => Navigator.pop(c, true),
-              child: const Text('Șterge')),
+              child: Text(tr('Șterge', 'Delete'))),
         ],
       ),
     );
@@ -137,7 +139,7 @@ class _EventEditPageState extends State<EventEditPage> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.event == null ? 'Eveniment nou' : 'Editează'),
+        title: Text(widget.event == null ? tr('Eveniment nou', 'New event') : tr('Editează', 'Edit')),
         actions: [
           if (widget.event != null)
             IconButton(
@@ -151,13 +153,13 @@ class _EventEditPageState extends State<EventEditPage> {
           TextField(
             controller: _title,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-                labelText: 'Titlu', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: tr('Titlu', 'Title'), border: const OutlineInputBorder()),
           ),
           const SizedBox(height: 16),
           OutlinedButton.icon(
             icon: const Icon(Icons.event),
-            label: Text(DateFormat('EEEE, d MMMM yyyy', 'ro').format(_date)),
+            label: Text(DateFormat('EEEE, d MMMM yyyy', L.loc).format(_date)),
             onPressed: () async {
               final d = await showDatePicker(
                 context: context,
@@ -173,7 +175,7 @@ class _EventEditPageState extends State<EventEditPage> {
             Expanded(
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.schedule),
-                label: Text('Start ${_t(_start)}'),
+                label: Text('${tr('Start', 'Start')} ${_t(_start)}'),
                 onPressed: () async {
                   final t = await showTimePicker(
                       context: context, initialTime: _start);
@@ -185,7 +187,7 @@ class _EventEditPageState extends State<EventEditPage> {
             Expanded(
               child: OutlinedButton.icon(
                 icon: const Icon(Icons.schedule_outlined),
-                label: Text(_end == null ? 'Sfârșit' : 'Până ${_t(_end!)}'),
+                label: Text(_end == null ? tr('Sfârșit', 'End') : '${tr('Până', 'Until')} ${_t(_end!)}'),
                 onPressed: () async {
                   final t = await showTimePicker(
                       context: context,
@@ -202,8 +204,8 @@ class _EventEditPageState extends State<EventEditPage> {
           const SizedBox(height: 16),
           DropdownButtonFormField<String>(
             value: _cat,
-            decoration: const InputDecoration(
-                labelText: 'Categorie', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: tr('Categorie', 'Category'), border: const OutlineInputBorder()),
             items: categories.entries
                 .map((c) => DropdownMenuItem(
                       value: c.key,
@@ -221,16 +223,16 @@ class _EventEditPageState extends State<EventEditPage> {
             contentPadding: EdgeInsets.zero,
             secondary: Icon(Icons.star,
                 color: _prio ? Colors.red : Theme.of(context).disabledColor),
-            title: const Text('Prioritar'),
-            subtitle: const Text('Primești notificare'),
+            title: Text(tr('Prioritar', 'Priority')),
+            subtitle: Text(tr('Primești notificare', 'You get a notification')),
             value: _prio,
             onChanged: (v) => setState(() => _prio = v),
           ),
           if (_prio)
             DropdownButtonFormField<int>(
               value: _rem,
-              decoration: const InputDecoration(
-                  labelText: 'Reminder', border: OutlineInputBorder()),
+              decoration: InputDecoration(
+                  labelText: tr('Reminder', 'Reminder'), border: const OutlineInputBorder()),
               items: reminderOptions.entries
                   .map((r) =>
                       DropdownMenuItem(value: r.key, child: Text(r.value)))
@@ -243,16 +245,16 @@ class _EventEditPageState extends State<EventEditPage> {
             minLines: 2,
             maxLines: 6,
             textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-                labelText: 'Notițe', border: OutlineInputBorder()),
+            decoration: InputDecoration(
+                labelText: tr('Detalii', 'Details'), border: const OutlineInputBorder()),
           ),
           const SizedBox(height: 16),
           Row(children: [
-            Text('Poze', style: Theme.of(context).textTheme.titleSmall),
+            Text(tr('Poze', 'Photos'), style: Theme.of(context).textTheme.titleSmall),
             const Spacer(),
             TextButton.icon(
               icon: const Icon(Icons.add_a_photo_outlined),
-              label: const Text('Adaugă'),
+              label: Text(tr('Adaugă', 'Add')),
               onPressed: () async {
                 final list = await Photos.pick(context);
                 if (list.isNotEmpty) setState(() => _imgs.addAll(list));
@@ -268,10 +270,72 @@ class _EventEditPageState extends State<EventEditPage> {
                     size: 96, onRemove: () => setState(() => _imgs.remove(img))),
             ],
           ),
+          if (widget.event?.id != null) ...[
+            const SizedBox(height: 16),
+            _LinkedNotes(eventId: widget.event!.id!),
+          ],
           const SizedBox(height: 24),
-          FilledButton(onPressed: _save, child: const Text('Salvează')),
+          FilledButton(onPressed: _save, child: Text(tr('Salvează', 'Save'))),
         ],
       ),
     );
+  }
+}
+
+/// Notițele legate de un eveniment (ex. „de citit capitolul 3” la un curs).
+class _LinkedNotes extends StatefulWidget {
+  final int eventId;
+  const _LinkedNotes({required this.eventId});
+  @override
+  State<_LinkedNotes> createState() => _LinkedNotesState();
+}
+
+class _LinkedNotesState extends State<_LinkedNotes> {
+  List<Note> _notes = [];
+
+  @override
+  void initState() {
+    super.initState();
+    Db.changed.addListener(_load);
+    _load();
+  }
+
+  @override
+  void dispose() {
+    Db.changed.removeListener(_load);
+    super.dispose();
+  }
+
+  Future<void> _load() async {
+    final n = await Db.notesForEvent(widget.eventId);
+    if (mounted) setState(() => _notes = n);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        Text(tr('Notițe legate', 'Linked notes'), style: Theme.of(context).textTheme.titleSmall),
+        const Spacer(),
+        TextButton.icon(
+          icon: const Icon(Icons.note_add_outlined),
+          label: Text(tr('Notiță nouă', 'New note')),
+          onPressed: () => Navigator.push(context,
+              MaterialPageRoute(builder: (_) => NoteEditPage(eventId: widget.eventId))),
+        ),
+      ]),
+      for (final n in _notes)
+        Card(
+          child: ListTile(
+            leading: Icon(n.items.isNotEmpty ? Icons.checklist : Icons.sticky_note_2_outlined),
+            title: Text(n.title),
+            subtitle: n.items.isNotEmpty
+                ? Text('${n.items.where((i) => i.done).length}/${n.items.length}')
+                : (n.body.isEmpty ? null : Text(n.body, maxLines: 2, overflow: TextOverflow.ellipsis)),
+            onTap: () => Navigator.push(
+                context, MaterialPageRoute(builder: (_) => NoteEditPage(note: n))),
+          ),
+        ),
+    ]);
   }
 }
