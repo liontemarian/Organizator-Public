@@ -1,0 +1,11 @@
+# generate la build
+android/
+ios/
+build/
+.dart_tool/
+.flutter-plugins
+.flutter-plugins-dependencies
+pubspec.lock
+test/
+*.iml
+.idea/
