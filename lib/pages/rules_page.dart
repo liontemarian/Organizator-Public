@@ -176,6 +176,28 @@ class _RulesPageState extends State<RulesPage> {
   void _open(Rule? r) => Navigator.push(
       context, MaterialPageRoute(builder: (_) => RuleEditPage(rule: r)));
 
+  Future<void> _deleteAll() async {
+    final all = await Db.rules();
+    if (all.isEmpty || !mounted) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text(tr('Ștergi tot programul recurent?', 'Delete the whole recurring schedule?')),
+        content: Text(tr(
+            'Se șterg toate cele ${all.length} reguli (cursuri, ture recurente). Evenimentele puse separat rămân.',
+            'All ${all.length} rules (classes, recurring shifts) are deleted. Single events stay.')),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(c, false), child: Text(tr('Nu', 'No'))),
+          FilledButton(onPressed: () => Navigator.pop(c, true), child: Text(tr('Șterge tot', 'Delete all'))),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    for (final r in all) {
+      await Db.deleteRule(r);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
@@ -191,6 +213,11 @@ class _RulesPageState extends State<RulesPage> {
           tooltip: tr('Importă program (text)', 'Import schedule (text)'),
           icon: const Icon(Icons.download),
           onPressed: _import,
+        ),
+        IconButton(
+          tooltip: tr('Șterge tot programul recurent', 'Delete the whole recurring schedule'),
+          icon: const Icon(Icons.delete_sweep_outlined),
+          onPressed: _deleteAll,
         ),
       ]),
       floatingActionButton: FloatingActionButton.extended(

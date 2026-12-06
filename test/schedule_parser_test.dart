@@ -6,6 +6,7 @@ OcrLine line(String t, double x, double y, {double w = 80, double h = 20}) =>
 
 void main() {
   final now = DateTime(2026, 12, 6);
+  usvTests();
 
   test('listă: zi + oră + materie pe același rând (RO și EN)', () {
     final r = ScheduleParser.parse([
@@ -109,5 +110,102 @@ void main() {
   test('fără zi sau dată → nimic inventat', () {
     final r = ScheduleParser.parse([line('Text oarecare 8-10', 100, 10, w: 200)], now: now);
     expect(r, isEmpty);
+  });
+}
+
+/// Orarul USV din poză (didactic.usv.ro), cu pozițiile aproximative ale textului
+/// și poza făcută ușor înclinat (rândurile coboară spre dreapta).
+List<OcrLine> usvTimetable() {
+  OcrLine at(String t, double x, double y, {double w = 200}) {
+    final yy = y + (x - 465) * 0.037; // înclinarea pozei
+    return OcrLine(t, x - w / 2, yy - 11, x + w / 2, yy + 11);
+  }
+
+  final hours = ['08:00', '09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00',
+    '17:00', '18:00', '19:00'];
+  final ys = [359.0, 419, 479, 539, 597, 656, 714, 771, 829, 923, 1016, 1097];
+  return [
+    OcrLine('Semestrul I · Săptămână pară (10)', 495, 104, 770, 126),
+    at('Ora', 472, 316, w: 40),
+    at('Luni', 661, 316, w: 50),
+    at('Marți', 980, 316, w: 60),
+    at('Miercuri', 1296, 316, w: 90),
+    at('Joi', 1610, 316, w: 40),
+    at('Vineri', 1928, 316, w: 70),
+    for (var k = 0; k < hours.length; k++) at(hours[k], 465, ys[k], w: 60),
+    // Luni
+    at('ConsO · sem', 661, 741),
+    at('Bujorean E.', 661, 766),
+    at('IMPAR', 780, 832, w: 50),
+    at('SDR · curs · D Amf. RR', 661, 851),
+    at('Zagan I.', 661, 876),
+    at('PAR', 790, 907, w: 30),
+    at('ADIV · curs · C302', 661, 929),
+    at('Filote C.', 661, 953),
+    at('+SC', 661, 977, w: 40),
+    at('IMPAR', 780, 1019, w: 50),
+    at('NACRC · lab · C304', 661, 1040),
+    at('Balan D.', 661, 1064),
+    at('PAR', 790, 1092, w: 30),
+    at('SDR · lab · D205', 661, 1113),
+    at('Tanase C.', 661, 1137),
+    // Marți
+    at('NACRC · curs · C407', 966, 882),
+    at('Potorac A.', 966, 906),
+    at('+SC', 966, 930, w: 40),
+    at('IMPAR', 1085, 1019, w: 50),
+    at('MPPC · sem · C407', 966, 1040),
+    at('Diaconu A.', 966, 1064),
+    at('PAR', 1092, 1092, w: 30),
+    at('MFSW · lab · C301', 966, 1113),
+    at('Mutescu P.', 966, 1137),
+    // Miercuri
+    at('MPPC · curs · D011', 1275, 882),
+    at('Dimian M.', 1275, 906),
+    at('+SC', 1275, 930, w: 40),
+    // Joi
+    at('IMPAR', 1690, 1019, w: 50),
+    at('PDIIL · pr · C004', 1570, 1040),
+    at('Fechet R.', 1570, 1064),
+    at('PAR', 1695, 1092, w: 30),
+    at('ADIV · lab · C305', 1570, 1113),
+    at('Chiuchisan I.', 1570, 1137),
+    // Vineri
+    at('MFSW · curs · D Amf. RR', 1885, 882),
+    at('Petrariu A.', 1885, 906),
+    at('+SC', 1885, 930, w: 40),
+    // Legenda de sub tabel
+    at('seminar', 500, 1192, w: 80),
+    at('laborator', 625, 1192, w: 90),
+    at('curs', 730, 1192, w: 50),
+    at('proiect', 830, 1192, w: 80),
+    at('IMPAR / PAR doar în săptămânile impare / pare', 1340, 1192, w: 380),
+    at('S 1-7 doar în săptămânile 1-7', 1690, 1192, w: 260),
+  ];
+}
+
+void usvTests() {
+  test('orar USV: blocuri de 2 ore, celule IMPAR / PAR, fără legendă', () {
+    final r = ScheduleParser.parse(usvTimetable(), mode: ParseMode.timetable, now: DateTime(2026, 12, 6));
+    String fmt(ParsedItem i) =>
+        '${i.weekday} ${i.startMin ~/ 60}-${i.endMin ~/ 60} p${i.parity} ${i.title.split(' ').first}';
+    final got = r.map(fmt).toSet();
+    expect(got, {
+      '1 14-16 p0 ConsO',
+      '1 16-18 p2 SDR',
+      '1 16-18 p1 ADIV',
+      '1 18-20 p2 NACRC',
+      '1 18-20 p1 SDR',
+      '2 16-18 p0 NACRC',
+      '2 18-20 p2 MPPC',
+      '2 18-20 p1 MFSW',
+      '3 16-18 p0 MPPC',
+      '4 18-20 p2 PDIIL',
+      '4 18-20 p1 ADIV',
+      '5 16-18 p0 MFSW',
+    });
+    final nacrc = r.firstWhere((i) => i.weekday == 2 && i.startMin == 16 * 60);
+    expect(nacrc.title.contains('Potorac'), isTrue);
+    expect(r.every((i) => i.category == 'master'), isTrue);
   });
 }

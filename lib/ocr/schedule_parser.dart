@@ -161,6 +161,8 @@ class ScheduleParser {
       final s = h1 * 60 + m1;
       var e = h2 * 60 + m2;
       if (e == s) continue;
+      final noMinutes = m.group(2) == null && m.group(4) == null;
+      if (noMinutes && (h1 < 6 || h2 < 6 && h2 > h1)) continue;
       // „12.12-13.12” e un interval de date, nu de ore: îl ignorăm dacă ambele
       // părți au „minute” peste 12 și arată a zi.lună. (Rar; ex. 12.12-14.12.)
       if (e < s && e + 24 * 60 - s > 16 * 60) continue;
@@ -210,7 +212,7 @@ class ScheduleParser {
   static String categoryFor(String text, ParseMode mode) {
     final n = norm(text);
     if (RegExp(r'\b(tura|ture|schimb|shift|munca|job|work)\b').hasMatch(n)) return 'job';
-    if (RegExp(r'\b(curs|seminar|sem|lab|laborator|proiect|lecture|class|tutorial|course|seminar)\b')
+    if (RegExp(r'\b(curs|seminar|sem|lab|laborator|proiect|pr|lecture|class|tutorial|course)\b')
         .hasMatch(n)) {
       return 'master';
     }
@@ -401,6 +403,7 @@ class ScheduleParser {
     // Etichetele de oră de pe margine (stânga la coloane, sus la rânduri).
     final labels = <(double, int, int)>[]; // (poziție, start, end)
     final labelIdx = <int>{};
+    final labelAlong = <double>[];
     for (var i = 0; i < lines.length; i++) {
       if (used.contains(i)) continue;
       final l = lines[i];
@@ -409,11 +412,13 @@ class ScheduleParser {
       if (ts.isNotEmpty) {
         labels.add((across(l), ts.first.start, ts.first.end));
         labelIdx.add(i);
+        labelAlong.add(along(l));
       } else {
         final s = _single.firstMatch(norm(l.text));
         if (s != null) {
           labels.add((across(l), int.parse(s.group(1)!) * 60 + int.parse(s.group(2)!), -1));
           labelIdx.add(i);
+          labelAlong.add(along(l));
         }
       }
     }
@@ -426,6 +431,12 @@ class ScheduleParser {
       }
     }
     used.addAll(labelIdx);
+
+    if (columns && labels.length >= 2) {
+      final blocks = _blocks(lines, used, hdr, headerDays, headerAcross, labels,
+          labelAlong.reduce((a, b) => a + b) / labelAlong.length, dayFor, make);
+      if (blocks.isNotEmpty) return blocks;
+    }
 
     // Celule: (zi, start, end) → texte.
     final cells = <String, (int, int, int, List<String>)>{};
@@ -499,6 +510,145 @@ class ScheduleParser {
       final it = make(joined, s, e, weekday: day);
       out.add(it);
     }
+    return out;
+  }
+
+  static final _typeRe = RegExp(
+      r'(^|[\s·•.,|/-])(curs|sem|seminar|lab|laborator|pr|proiect|lecture|tutorial|seminar)($|[\s·•.,|/-])');
+  static final _markerRe = RegExp(r'^[\s(\[]*(impar[ae]?|par[ae]?|odd|even)[\s)\].:]*$');
+
+  /// Orare de facultate cu blocuri colorate (ex. USV): orele sunt pe margine din oră în oră,
+  /// o activitate ocupă mai multe rânduri și începe cu un rând de tipul „SDR · curs · D Amf. RR”,
+  /// iar o celulă poate fi împărțită în IMPAR (sus) și PAR (jos) pentru același interval.
+  /// Corectează și înclinarea pozei (făcute din unghi).
+  static List<ParsedItem> _blocks(
+    List<OcrLine> lines,
+    Set<int> used,
+    List<MapEntry<int, OcrLine>> hdr,
+    Map<int, int> headerDays,
+    double headerAcross,
+    List<(double, int, int)> labels,
+    double labelX,
+    int Function(OcrLine) dayFor,
+    ParsedItem Function(String, int, int, {int weekday, DateTime? date, String context}) make,
+  ) {
+    // Înclinarea: cât „coboară” rândurile de la stânga la dreapta (după anteturile zilelor).
+    final h0 = hdr.first.value, h1 = hdr.last.value;
+    final slope = (h1.cx - h0.cx).abs() < 1 ? 0.0 : (h1.cy - h0.cy) / (h1.cx - h0.cx);
+    double y(OcrLine l) => l.cy - slope * (l.cx - labelX);
+
+    final step = (labels.last.$1 - labels.first.$1) / (labels.length - 1);
+    double minuteAt(double yy) {
+      if (yy <= labels.first.$1) {
+        return labels.first.$2 + (yy - labels.first.$1) / step * 60;
+      }
+      for (var k = 0; k + 1 < labels.length; k++) {
+        final a = labels[k], b = labels[k + 1];
+        if (yy < b.$1) return a.$2 + (yy - a.$1) / (b.$1 - a.$1) * (b.$2 - a.$2);
+      }
+      return labels.last.$2 + (yy - labels.last.$1) / step * 60;
+    }
+
+    int snap(double m) {
+      var best = labels.first.$2;
+      for (final l in labels) {
+        if (l.$2 <= m + 10) best = l.$2;
+      }
+      return best;
+    }
+
+    // Sub ultimul rând (ultima oră + o oră) e legenda, nu orarul.
+    final bottom = labels.last.$1 + step * 1.15;
+    final cand = <int>[];
+    for (var i = 0; i < lines.length; i++) {
+      if (used.contains(i)) continue;
+      final l = lines[i];
+      if (l.cy <= headerAcross) continue;
+      if (y(l) > bottom) continue; // legenda de sub tabel
+      final nt = norm(l.text).trim();
+      if (nt.contains('saptamanile')) continue;
+      if (const {'seminar', 'laborator', 'curs', 'proiect', 'lab', 'sem', 'pr'}.contains(nt)) continue;
+      if (dayFor(l) == 0) continue;
+      cand.add(i);
+    }
+    final startCount = cand.where((i) => _typeRe.hasMatch(norm(lines[i].text))).length;
+    if (startCount < 2) return [];
+
+    final out = <ParsedItem>[];
+    final gaps = <int>[];
+    final perDay = <int, List<(int, String, int)>>{}; // zi → (start, text, paritate)
+    for (final day in {for (final i in cand) dayFor(lines[i])}) {
+      final ls = cand.where((i) => dayFor(lines[i]) == day).toList()
+        ..sort((a, b) => y(lines[a]).compareTo(y(lines[b])));
+      final entries = <({double y, List<String> texts, int parity, double h})>[];
+      final markers = <(double, int)>[];
+      for (final i in ls) {
+        final l = lines[i];
+        final n = norm(l.text);
+        final mk = _markerRe.firstMatch(n);
+        if (mk != null) {
+          final w = mk.group(1)!;
+          markers.add((y(l), w.startsWith('impar') || w == 'odd' ? 2 : 1));
+          used.add(i);
+          continue;
+        }
+        if (_typeRe.hasMatch(n)) {
+          entries.add((y: y(l), texts: [l.text], parity: 0, h: l.height));
+          used.add(i);
+        } else if (entries.isNotEmpty && y(l) - entries.last.y < entries.last.h * 4) {
+          entries.last.texts.add(l.text);
+          used.add(i);
+        }
+      }
+      // Fiecare IMPAR / PAR merge la activitatea care începe imediat sub el.
+      final parity = List<int>.filled(entries.length, 0);
+      for (final (my, par) in markers) {
+        var best = -1;
+        var bestD = double.infinity;
+        for (var k = 0; k < entries.length; k++) {
+          final d = entries[k].y - my;
+          if (d < -entries[k].h || d > entries[k].h * 3) continue;
+          if (d.abs() < bestD) {
+            bestD = d.abs();
+            best = k;
+          }
+        }
+        if (best >= 0) parity[best] = par;
+      }
+      final list = <(int, String, int)>[];
+      for (var k = 0; k < entries.length; k++) {
+        final text = entries[k].texts.join(' · ');
+        var start = snap(minuteAt(entries[k].y));
+        final par = parity[k] != 0 ? parity[k] : parityIn(text);
+        // Jumătatea PAR a unei celule împărțite are același interval ca jumătatea IMPAR.
+        if (list.isNotEmpty) {
+          final prev = list.last;
+          if (par != 0 && prev.$3 != 0 && par != prev.$3 && start - prev.$1 <= 90) {
+            start = prev.$1;
+          }
+        }
+        list.add((start, text, par));
+      }
+      perDay[day] = list;
+      final sts = list.map((e) => e.$1).toSet().toList()..sort();
+      for (var k = 0; k + 1 < sts.length; k++) {
+        final g = sts[k + 1] - sts[k];
+        if (g > 0 && g <= 240) gaps.add(g);
+      }
+    }
+    gaps.sort();
+    final defDur = gaps.isEmpty ? 120 : gaps[gaps.length ~/ 2];
+
+    perDay.forEach((day, list) {
+      final sts = list.map((e) => e.$1).toSet().toList()..sort();
+      for (final (start, text, par) in list) {
+        final next = sts.where((s) => s > start).fold<int?>(null, (a, b) => a == null || b < a ? b : a);
+        final end = next != null && next - start <= 240 ? next : start + defDur;
+        final it = make(text, start, end, weekday: day);
+        if (par != 0) it.parity = par;
+        out.add(it);
+      }
+    });
     return out;
   }
 }
